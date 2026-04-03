@@ -18,6 +18,7 @@ import {
 } from '../seed/demoData.js';
 import type {
   AgentLogRecord,
+  Coordinates,
   OrderRecord,
   OrderStatus,
   ProductRecord,
@@ -304,6 +305,26 @@ export async function listOrdersByCustomer(customerId: string) {
     .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
 }
 
+export async function listOrdersByShop(shopId: string) {
+  if (isDatabaseConnected()) {
+    return (await OrderModel.find({ shopId }).sort({ createdAt: -1 }).lean()) as OrderRecord[];
+  }
+
+  return memory.orders
+    .filter((order) => order.shopId === shopId)
+    .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
+}
+
+export async function listOrdersByRider(riderId: string) {
+  if (isDatabaseConnected()) {
+    return (await OrderModel.find({ riderId }).sort({ createdAt: -1 }).lean()) as OrderRecord[];
+  }
+
+  return memory.orders
+    .filter((order) => order.riderId === riderId)
+    .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
+}
+
 export async function getOrderById(orderId: string) {
   if (isDatabaseConnected()) {
     return (await OrderModel.findById(orderId).lean()) as OrderRecord | null;
@@ -340,6 +361,91 @@ export async function updateOrderStatus(orderId: string, status: OrderStatus) {
   targetOrder.status = status;
   targetOrder.deliveredAt = status === 'delivered' ? new Date().toISOString() : null;
   return targetOrder;
+}
+
+export async function assignRiderToOrder(orderId: string, riderId: string | null) {
+  const nextStatus: OrderStatus = riderId ? 'out_for_delivery' : 'confirmed';
+
+  if (isDatabaseConnected()) {
+    await OrderModel.updateOne(
+      { _id: orderId },
+      { riderId, status: nextStatus },
+    );
+    return (await OrderModel.findById(orderId).lean()) as OrderRecord | null;
+  }
+
+  const targetOrder = memory.orders.find((order) => order._id === orderId);
+
+  if (!targetOrder) {
+    return null;
+  }
+
+  targetOrder.riderId = riderId;
+  targetOrder.status = nextStatus;
+  return targetOrder;
+}
+
+export async function createShop(shop: ShopRecord) {
+  if (isDatabaseConnected()) {
+    await ShopModel.create(shop);
+    return (await ShopModel.findById(shop._id).lean()) as ShopRecord;
+  }
+
+  memory.shops.push(shop);
+  return shop;
+}
+
+export async function updateShop(
+  shopId: string,
+  updates: Partial<Omit<ShopRecord, '_id'>>,
+) {
+  if (isDatabaseConnected()) {
+    await ShopModel.updateOne({ _id: shopId }, updates);
+    return (await ShopModel.findById(shopId).lean()) as ShopRecord | null;
+  }
+
+  const targetShop = memory.shops.find((shop) => shop._id === shopId);
+
+  if (!targetShop) {
+    return null;
+  }
+
+  Object.assign(targetShop, updates);
+  return targetShop;
+}
+
+export async function getRiderById(riderId: string) {
+  if (isDatabaseConnected()) {
+    return (await RiderModel.findById(riderId).lean()) as RiderRecord | null;
+  }
+
+  return memory.riders.find((rider) => rider._id === riderId) ?? null;
+}
+
+export async function createRider(rider: RiderRecord) {
+  if (isDatabaseConnected()) {
+    await RiderModel.create(rider);
+    return (await RiderModel.findById(rider._id).lean()) as RiderRecord;
+  }
+
+  memory.riders.push(rider);
+  return rider;
+}
+
+export async function updateRiderLocation(riderId: string, currentLocation: Coordinates) {
+  if (isDatabaseConnected()) {
+    await RiderModel.updateOne({ _id: riderId }, { currentLocation });
+    return (await RiderModel.findById(riderId).lean()) as RiderRecord | null;
+  }
+
+  const targetRider = memory.riders.find((rider) => rider._id === riderId);
+
+  if (!targetRider) {
+    return null;
+  }
+
+  targetRider.currentLocation = currentLocation;
+  return targetRider;
 }
 
 export async function createAgentLog(

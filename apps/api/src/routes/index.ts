@@ -12,21 +12,30 @@ import {
   createEmailOtp,
   createOrder,
   createOtp,
+  createRider,
+  createShop,
+  assignRiderToOrder,
   getOrderById,
   getProductById,
+  getRiderById,
   getShopById,
   listAgentLogs,
   listOrders,
   listOrdersByCustomer,
+  listOrdersByRider,
+  listOrdersByShop,
   listProductsByShop,
   listRiders,
   listShops,
   signInWithGoogle,
   signInWithPhonePrototype,
+  updateRiderLocation,
+  updateShop,
   updateOrderStatus,
   verifyEmailOtp,
   verifyOtp,
 } from '../services/dataStore.js';
+import { estimateRoute, geocodeAddress } from '../services/mapsService.js';
 import { estimateEtaMinutes, haversineDistanceKm } from '../utils/distance.js';
 import type { Coordinates, OrderStatus, PaymentMethod } from '../types/domain.js';
 
@@ -37,6 +46,10 @@ type OrderEventPayload = {
 };
 
 const defaultLocation: Coordinates = { lat: 12.9153, lng: 76.6438 };
+const coordinatesSchema = z.object({
+  lat: z.number(),
+  lng: z.number(),
+});
 
 const nearbyShopQuerySchema = z.object({
   lat: z.coerce.number().optional(),
@@ -73,6 +86,52 @@ const verifyEmailOtpSchema = z.object({
 const googleSignInSchema = z.object({
   email: z.string().email(),
   preferredLanguage: z.enum(['en', 'kn']).default('en'),
+});
+
+const shopRegistrationSchema = z.object({
+  name: z.string().min(2),
+  ownerName: z.string().min(2),
+  phone: z.string().min(10),
+  type: z.enum(['kirana', 'medical', 'bakery']),
+  area: z.string().min(2),
+  location: coordinatesSchema,
+  accentColor: z.string().default('#2D6A4F'),
+  description: z.string().default('Local partner store'),
+  offer: z.string().default('Fresh local delivery'),
+});
+
+const shopUpdateSchema = z.object({
+  isOpen: z.boolean().optional(),
+  area: z.string().min(2).optional(),
+  ownerName: z.string().min(2).optional(),
+  phone: z.string().min(10).optional(),
+  accentColor: z.string().optional(),
+  description: z.string().optional(),
+  offer: z.string().optional(),
+  rating: z.number().min(0).max(5).optional(),
+});
+
+const riderCreateSchema = z.object({
+  name: z.string().min(2),
+  phone: z.string().min(10),
+  currentLocation: coordinatesSchema,
+});
+
+const riderLocationSchema = z.object({
+  currentLocation: coordinatesSchema,
+});
+
+const assignRiderSchema = z.object({
+  riderId: z.string().min(1).nullable(),
+});
+
+const geocodeSchema = z.object({
+  address: z.string().min(5),
+});
+
+const etaSchema = z.object({
+  origin: coordinatesSchema,
+  destination: coordinatesSchema,
 });
 
 function buildAuthResponse(user: {
@@ -236,6 +295,28 @@ export function createApiRouter(onOrderEvent: (orderId: string, payload: OrderEv
     });
   });
 
+  router.post('/maps/geocode', async (request, response) => {
+    const parsed = geocodeSchema.safeParse(request.body);
+
+    if (!parsed.success) {
+      return response.status(400).json({ error: 'Invalid address payload.' });
+    }
+
+    const result = await geocodeAddress(parsed.data.address);
+    return response.json(result);
+  });
+
+  router.post('/maps/eta', async (request, response) => {
+    const parsed = etaSchema.safeParse(request.body);
+
+    if (!parsed.success) {
+      return response.status(400).json({ error: 'Invalid ETA payload.' });
+    }
+
+    const result = await estimateRoute(parsed.data.origin, parsed.data.destination);
+    return response.json(result);
+  });
+
   router.get('/shops/nearby', async (request, response) => {
     const parsed = nearbyShopQuerySchema.safeParse(request.query);
 
@@ -305,6 +386,61 @@ export function createApiRouter(onOrderEvent: (orderId: string, payload: OrderEv
         tag: product.tag,
       })),
     });
+  });
+
+  router.post('/shops/register', async (request, response) => {
+    const parsed = shopRegistrationSchema.safeParse(request.body);
+
+    if (!parsed.success) {
+      return response.status(400).json({ error: 'Invalid shop registration payload.' });
+    }
+
+    const shop = await createShop({
+      _id: `shop-${randomUUID()}`,
+      name: parsed.data.name,
+      ownerName: parsed.data.ownerName,
+      phone: parsed.data.phone,
+      type: parsed.data.type,
+      area: parsed.data.area,
+      location: parsed.data.location,
+      isOpen: true,
+      rating: 4.5,
+      onboardedVia: 'dashboard',
+      accentColor: parsed.data.accentColor,
+      description: parsed.data.description,
+      offer: parsed.data.offer,
+    });
+
+    return response.status(201).json({ shop });
+  });
+
+  router.patch('/shops/:id/open-status', async (request, response) => {
+    const parsed = z.object({ isOpen: z.boolean() }).safeParse(request.body);
+
+    if (!parsed.success) {
+      return response.status(400).json({ error: 'Invalid open-status payload.' });
+    }
+
+    const shop = await updateShop(request.params.id, { isOpen: parsed.data.isOpen });
+
+    if (!shop) {
+      return response.status(404).json({ error: 'Shop not found.' });
+    }
+
+    return response.json({ shop });
+  });
+
+  router.get('/shops/:id/orders', async (request, response) => {
+    const [shop, orders] = await Promise.all([
+      getShopById(request.params.id),
+      listOrdersByShop(request.params.id),
+    ]);
+
+    if (!shop) {
+      return response.status(404).json({ error: 'Shop not found.' });
+    }
+
+    return response.json({ shop, orders });
   });
 
   router.post('/orders', async (request, response) => {
@@ -431,6 +567,88 @@ export function createApiRouter(onOrderEvent: (orderId: string, payload: OrderEv
     return response.json({ order });
   });
 
+  router.patch('/orders/:id/assign-rider', async (request, response) => {
+    const parsed = assignRiderSchema.safeParse(request.body);
+
+    if (!parsed.success) {
+      return response.status(400).json({ error: 'Invalid rider assignment payload.' });
+    }
+
+    if (parsed.data.riderId) {
+      const rider = await getRiderById(parsed.data.riderId);
+
+      if (!rider) {
+        return response.status(404).json({ error: 'Rider not found.' });
+      }
+    }
+
+    const order = await assignRiderToOrder(request.params.id, parsed.data.riderId);
+
+    if (!order) {
+      return response.status(404).json({ error: 'Order not found.' });
+    }
+
+    onOrderEvent(order._id, {
+      type: 'order_rider_assigned',
+      orderId: order._id,
+      status: order.status,
+    });
+
+    return response.json({ order });
+  });
+
+  router.get('/riders', async (_request, response) => {
+    const riders = await listRiders();
+    return response.json({ riders });
+  });
+
+  router.post('/riders', async (request, response) => {
+    const parsed = riderCreateSchema.safeParse(request.body);
+
+    if (!parsed.success) {
+      return response.status(400).json({ error: 'Invalid rider payload.' });
+    }
+
+    const rider = await createRider({
+      _id: `rider-${randomUUID()}`,
+      name: parsed.data.name,
+      phone: parsed.data.phone,
+      isActive: true,
+      currentLocation: parsed.data.currentLocation,
+    });
+
+    return response.status(201).json({ rider });
+  });
+
+  router.patch('/riders/:id/location', async (request, response) => {
+    const parsed = riderLocationSchema.safeParse(request.body);
+
+    if (!parsed.success) {
+      return response.status(400).json({ error: 'Invalid rider location payload.' });
+    }
+
+    const rider = await updateRiderLocation(request.params.id, parsed.data.currentLocation);
+
+    if (!rider) {
+      return response.status(404).json({ error: 'Rider not found.' });
+    }
+
+    return response.json({ rider });
+  });
+
+  router.get('/riders/:id/orders', async (request, response) => {
+    const [rider, orders] = await Promise.all([
+      getRiderById(request.params.id),
+      listOrdersByRider(request.params.id),
+    ]);
+
+    if (!rider) {
+      return response.status(404).json({ error: 'Rider not found.' });
+    }
+
+    return response.json({ rider, orders });
+  });
+
   router.post('/agent/parse-intent', async (request, response) => {
     const text = z.string().min(1).parse(request.body?.text ?? '');
     const result = await parseIntent(text);
@@ -526,6 +744,63 @@ export function createApiRouter(onOrderEvent: (orderId: string, payload: OrderEv
   router.get('/admin/agent-logs', async (_request, response) => {
     const logs = await listAgentLogs();
     return response.json({ logs });
+  });
+
+  router.get('/admin/orders', async (_request, response) => {
+    const orders = await listOrders();
+    return response.json({ orders });
+  });
+
+  router.get('/admin/shops', async (_request, response) => {
+    const shops = await listShops();
+    return response.json({ shops });
+  });
+
+  router.post('/admin/shops', async (request, response) => {
+    const parsed = shopRegistrationSchema.safeParse(request.body);
+
+    if (!parsed.success) {
+      return response.status(400).json({ error: 'Invalid shop payload.' });
+    }
+
+    const shop = await createShop({
+      _id: `shop-${randomUUID()}`,
+      name: parsed.data.name,
+      ownerName: parsed.data.ownerName,
+      phone: parsed.data.phone,
+      type: parsed.data.type,
+      area: parsed.data.area,
+      location: parsed.data.location,
+      isOpen: true,
+      rating: 4.5,
+      onboardedVia: 'dashboard',
+      accentColor: parsed.data.accentColor,
+      description: parsed.data.description,
+      offer: parsed.data.offer,
+    });
+
+    return response.status(201).json({ shop });
+  });
+
+  router.patch('/admin/shops/:id', async (request, response) => {
+    const parsed = shopUpdateSchema.safeParse(request.body);
+
+    if (!parsed.success) {
+      return response.status(400).json({ error: 'Invalid shop update payload.' });
+    }
+
+    const shop = await updateShop(request.params.id, parsed.data);
+
+    if (!shop) {
+      return response.status(404).json({ error: 'Shop not found.' });
+    }
+
+    return response.json({ shop });
+  });
+
+  router.get('/admin/riders', async (_request, response) => {
+    const riders = await listRiders();
+    return response.json({ riders });
   });
 
   return router;

@@ -8,6 +8,7 @@ const envSchema = z.object({
   CLIENT_ORIGIN: z.string().default('*'),
   JWT_SECRET: z.string().default('gramexpress-dev-secret'),
   MONGODB_URI: z.string().optional(),
+  GOOGLE_MAPS_API_KEY: z.string().optional(),
   SEED_DEMO_DATA: z
     .string()
     .optional()
