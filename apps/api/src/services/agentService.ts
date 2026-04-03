@@ -114,7 +114,7 @@ export async function routeShop({ customerLocation, items }: RouteRequest) {
   const productMap = buildMatchedProductMap(products);
 
   const candidates = shops
-    .filter((shop) => shop.isOpen)
+    .filter((shop) => shop.isOpen && shop.approvalStatus === 'approved')
     .map((shop) => {
       const shopProducts = products.filter((product) => product.shopId === shop._id);
       const matches = items.filter((item) => {

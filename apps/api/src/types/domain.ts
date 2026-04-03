@@ -1,5 +1,7 @@
 export type UserRole = 'customer' | 'shop_owner' | 'rider' | 'admin';
 export type ShopType = 'kirana' | 'medical' | 'bakery';
+export type ApprovalStatus = 'pending' | 'approved' | 'rejected';
+export type VehicleType = 'electric' | 'petrol';
 export type OrderStatus =
   | 'pending'
   | 'confirmed'
@@ -48,6 +50,10 @@ export type ShopRecord = {
   phone: string;
   type: ShopType;
   area: string;
+  addressLine1: string;
+  addressLine2: string;
+  district: string;
+  pincode: string;
   location: Coordinates;
   isOpen: boolean;
   rating: number;
@@ -55,6 +61,9 @@ export type ShopRecord = {
   accentColor: string;
   description: string;
   offer: string;
+  imageUrl?: string;
+  approvalStatus: ApprovalStatus;
+  ownerUserId?: string;
   deviceTokens?: string[];
 };
 
@@ -69,14 +78,21 @@ export type ProductRecord = {
   stock: number;
   color: string;
   tag?: string;
+  imageUrl?: string;
 };
 
 export type RiderRecord = {
   _id: string;
   name: string;
   phone: string;
+  age: number;
+  vehicleType: VehicleType;
+  photoUrl?: string;
   isActive: boolean;
   currentLocation: Coordinates;
+  approvalStatus: ApprovalStatus;
+  serviceRadiusKm: number;
+  maxServiceRadiusKm: number;
   deviceTokens?: string[];
 };
 

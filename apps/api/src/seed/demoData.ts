@@ -26,6 +26,36 @@ export const demoUsers: UserRecord[] = [
       },
     ],
   },
+  {
+    _id: 'user-shop-srinivasa',
+    name: 'Shivanna',
+    phone: '+919900010101',
+    email: 'shivanna@srinivasa.local',
+    role: 'shop_owner',
+    preferredLanguage: 'en',
+    authProvider: 'phone',
+    addresses: [],
+  },
+  {
+    _id: 'user-shop-apollo',
+    name: 'Naveen',
+    phone: '+919900010202',
+    email: 'naveen@apollo.local',
+    role: 'shop_owner',
+    preferredLanguage: 'en',
+    authProvider: 'phone',
+    addresses: [],
+  },
+  {
+    _id: 'user-shop-bakery',
+    name: 'Kiran',
+    phone: '+919900010303',
+    email: 'kiran@bakery.local',
+    role: 'shop_owner',
+    preferredLanguage: 'en',
+    authProvider: 'phone',
+    addresses: [],
+  },
 ];
 
 export const demoShops: ShopRecord[] = [
@@ -36,6 +66,10 @@ export const demoShops: ShopRecord[] = [
     phone: '+919900010101',
     type: 'kirana',
     area: 'Salagame Road',
+    addressLine1: '12 Salagame Main Road',
+    addressLine2: 'Near Canara Bank',
+    district: 'Hassan, Karnataka',
+    pincode: '573201',
     location: { lat: 12.9142, lng: 76.6389 },
     isOpen: true,
     rating: 4.8,
@@ -43,6 +77,9 @@ export const demoShops: ShopRecord[] = [
     accentColor: '#2D6A4F',
     description: 'Farm-fresh vegetables, milk, grains, and daily needs.',
     offer: 'Free delivery above Rs. 299',
+    imageUrl: 'https://images.unsplash.com/photo-1542838132-92c53300491e?auto=format&fit=crop&w=900&q=80',
+    approvalStatus: 'approved',
+    ownerUserId: 'user-shop-srinivasa',
   },
   {
     _id: 'shop-apollo',
@@ -51,6 +88,10 @@ export const demoShops: ShopRecord[] = [
     phone: '+919900010202',
     type: 'medical',
     area: 'B M Road',
+    addressLine1: '45 B M Road',
+    addressLine2: 'Opposite Bus Stand',
+    district: 'Mandya, Karnataka',
+    pincode: '571401',
     location: { lat: 12.9124, lng: 76.6451 },
     isOpen: true,
     rating: 4.7,
@@ -58,6 +99,9 @@ export const demoShops: ShopRecord[] = [
     accentColor: '#D65A31',
     description: 'OTC medicines and wellness essentials.',
     offer: 'Fast medicine dispatch in 10 mins',
+    imageUrl: 'https://images.unsplash.com/photo-1587854692152-cbe660dbde88?auto=format&fit=crop&w=900&q=80',
+    approvalStatus: 'approved',
+    ownerUserId: 'user-shop-apollo',
   },
   {
     _id: 'shop-bakery',
@@ -66,6 +110,10 @@ export const demoShops: ShopRecord[] = [
     phone: '+919900010303',
     type: 'bakery',
     area: 'Vidyanagar',
+    addressLine1: '8 Vidyanagar Circle',
+    addressLine2: 'Near College Junction',
+    district: 'Tumakuru, Karnataka',
+    pincode: '572103',
     location: { lat: 12.9191, lng: 76.6321 },
     isOpen: true,
     rating: 4.6,
@@ -73,6 +121,9 @@ export const demoShops: ShopRecord[] = [
     accentColor: '#996633',
     description: 'Fresh buns, rusks, tea-time snacks, and bakery staples.',
     offer: 'Buy 2 snack packs, get 1 tea cake free',
+    imageUrl: 'https://images.unsplash.com/photo-1517433670267-08bbd4be890f?auto=format&fit=crop&w=900&q=80',
+    approvalStatus: 'approved',
+    ownerUserId: 'user-shop-bakery',
   },
 ];
 
@@ -88,6 +139,7 @@ export const demoProducts: ProductRecord[] = [
     stock: 30,
     color: '#F1E0B8',
     tag: 'Popular',
+    imageUrl: 'https://images.unsplash.com/photo-1586201375761-83865001e31c?auto=format&fit=crop&w=900&q=80',
   },
   {
     _id: 'prod-chillies',
@@ -99,6 +151,7 @@ export const demoProducts: ProductRecord[] = [
     price: 80,
     stock: 20,
     color: '#CDE7B8',
+    imageUrl: 'https://images.unsplash.com/photo-1583663848850-46af132dc08e?auto=format&fit=crop&w=900&q=80',
   },
   {
     _id: 'prod-eggs',
@@ -111,6 +164,7 @@ export const demoProducts: ProductRecord[] = [
     stock: 12,
     color: '#E7D1B2',
     tag: 'High demand',
+    imageUrl: 'https://images.unsplash.com/photo-1506976785307-8732e854ad03?auto=format&fit=crop&w=900&q=80',
   },
   {
     _id: 'prod-tomatoes',
@@ -122,6 +176,7 @@ export const demoProducts: ProductRecord[] = [
     price: 40,
     stock: 40,
     color: '#F1C2B8',
+    imageUrl: 'https://images.unsplash.com/photo-1546094096-0df4bcaaa337?auto=format&fit=crop&w=900&q=80',
   },
   {
     _id: 'prod-milk',
@@ -133,6 +188,7 @@ export const demoProducts: ProductRecord[] = [
     price: 52,
     stock: 50,
     color: '#D8ECF7',
+    imageUrl: 'https://images.unsplash.com/photo-1550583724-b2692b85b150?auto=format&fit=crop&w=900&q=80',
   },
   {
     _id: 'prod-dolo',
@@ -144,6 +200,7 @@ export const demoProducts: ProductRecord[] = [
     price: 34,
     stock: 25,
     color: '#FDE6DE',
+    imageUrl: 'https://images.unsplash.com/photo-1584308666744-24d5c474f2ae?auto=format&fit=crop&w=900&q=80',
   },
   {
     _id: 'prod-cetirizine',
@@ -155,6 +212,7 @@ export const demoProducts: ProductRecord[] = [
     price: 28,
     stock: 18,
     color: '#E6ECFF',
+    imageUrl: 'https://images.unsplash.com/photo-1584017911766-d451b3d0e843?auto=format&fit=crop&w=900&q=80',
   },
   {
     _id: 'prod-bun',
@@ -166,6 +224,7 @@ export const demoProducts: ProductRecord[] = [
     price: 55,
     stock: 18,
     color: '#F4E2C7',
+    imageUrl: 'https://images.unsplash.com/photo-1509440159596-0249088772ff?auto=format&fit=crop&w=900&q=80',
   },
   {
     _id: 'prod-cake-rusk',
@@ -177,6 +236,7 @@ export const demoProducts: ProductRecord[] = [
     price: 70,
     stock: 14,
     color: '#F7D9BC',
+    imageUrl: 'https://images.unsplash.com/photo-1504754524776-8f4f37790ca0?auto=format&fit=crop&w=900&q=80',
   },
 ];
 
@@ -185,8 +245,14 @@ export const demoRiders: RiderRecord[] = [
     _id: 'rider-ramesh',
     name: 'Ramesh K',
     phone: '+919900011111',
+    age: 26,
+    vehicleType: 'electric',
+    photoUrl: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&w=900&q=80',
     isActive: true,
     currentLocation: { lat: 12.9162, lng: 76.6413 },
+    approvalStatus: 'approved',
+    serviceRadiusKm: 10,
+    maxServiceRadiusKm: 17,
   },
 ];
 

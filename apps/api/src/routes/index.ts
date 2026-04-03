@@ -12,8 +12,10 @@ import {
   createEmailOtp,
   createOrder,
   createOtp,
+  createProduct,
   createRider,
   createShop,
+  deleteProduct,
   assignRiderToOrder,
   findRiderByPhone,
   findShopByPhone,
@@ -40,9 +42,12 @@ import {
   signInWithGoogle,
   signInWithPhonePrototype,
   upsertUser,
+  updateProduct,
   updateRider,
+  updateRiderApprovalStatus,
   updateRiderLocation,
   updateShop,
+  updateShopApprovalStatus,
   updateOrderStatus,
   verifyEmailOtp,
   verifyOtp,
@@ -76,7 +81,7 @@ const coordinatesSchema = z.object({
 const nearbyShopQuerySchema = z.object({
   lat: z.coerce.number().optional(),
   lng: z.coerce.number().optional(),
-  radius_km: z.coerce.number().default(3),
+  radius_km: z.coerce.number().default(20),
 });
 
 const sendOtpSchema = z.object({
@@ -121,16 +126,64 @@ const deviceRegistrationSchema = z.object({
   deviceToken: z.string().min(20),
 });
 
+const customerRegistrationSchema = z.object({
+  name: z.string().min(2),
+  phone: z.string().min(10),
+  email: z.string().email().optional(),
+  preferredLanguage: z.enum(['en', 'kn']).default('en'),
+  address: z.object({
+    label: z.string().default('Home'),
+    line1: z.string().min(4),
+    line2: z.string().default(''),
+    district: z.string().min(2),
+    pincode: z.string().min(4),
+  }),
+});
+
+const shopOwnerRegistrationSchema = z.object({
+  ownerName: z.string().min(2),
+  phone: z.string().min(10),
+  email: z.string().email().optional(),
+  preferredLanguage: z.enum(['en', 'kn']).default('en'),
+  shopName: z.string().min(2),
+  type: z.enum(['kirana', 'medical', 'bakery']),
+  area: z.string().min(2),
+  addressLine1: z.string().min(4),
+  addressLine2: z.string().default(''),
+  district: z.string().min(2),
+  pincode: z.string().min(4),
+  location: coordinatesSchema,
+  storeImageUrl: z.string().url().optional(),
+  accentColor: z.string().default('#2D6A4F'),
+  description: z.string().default('Pending admin approval'),
+  offer: z.string().default('Fresh local delivery'),
+});
+
+const riderRegistrationSchema = z.object({
+  name: z.string().min(2),
+  phone: z.string().min(10),
+  age: z.number().int().min(18).max(80),
+  vehicleType: z.enum(['electric', 'petrol']),
+  photoUrl: z.string().url().optional(),
+  preferredLanguage: z.enum(['en', 'kn']).default('en'),
+  currentLocation: coordinatesSchema,
+});
+
 const shopRegistrationSchema = z.object({
   name: z.string().min(2),
   ownerName: z.string().min(2),
   phone: z.string().min(10),
   type: z.enum(['kirana', 'medical', 'bakery']),
   area: z.string().min(2),
+  addressLine1: z.string().min(4),
+  addressLine2: z.string().default(''),
+  district: z.string().min(2),
+  pincode: z.string().min(4),
   location: coordinatesSchema,
   accentColor: z.string().default('#2D6A4F'),
   description: z.string().default('Local partner store'),
   offer: z.string().default('Fresh local delivery'),
+  imageUrl: z.string().url().optional(),
 });
 
 const shopLoginSchema = z.object({
@@ -144,17 +197,25 @@ const riderLoginSchema = z.object({
 const shopUpdateSchema = z.object({
   isOpen: z.boolean().optional(),
   area: z.string().min(2).optional(),
+  addressLine1: z.string().min(4).optional(),
+  addressLine2: z.string().optional(),
+  district: z.string().min(2).optional(),
+  pincode: z.string().min(4).optional(),
   ownerName: z.string().min(2).optional(),
   phone: z.string().min(10).optional(),
   accentColor: z.string().optional(),
   description: z.string().optional(),
   offer: z.string().optional(),
+  imageUrl: z.string().url().optional(),
   rating: z.number().min(0).max(5).optional(),
 });
 
 const riderCreateSchema = z.object({
   name: z.string().min(2),
   phone: z.string().min(10),
+  age: z.number().int().min(18).max(80).default(21),
+  vehicleType: z.enum(['electric', 'petrol']).default('petrol'),
+  photoUrl: z.string().url().optional(),
   currentLocation: coordinatesSchema,
 });
 
@@ -169,6 +230,24 @@ const riderAvailabilitySchema = z.object({
 const assignRiderSchema = z.object({
   riderId: z.string().min(1).nullable(),
 });
+
+const approvalDecisionSchema = z.object({
+  approvalStatus: z.enum(['approved', 'rejected']),
+});
+
+const productCreateSchema = z.object({
+  name: z.string().min(2),
+  subtitle: z.string().min(2),
+  category: z.string().min(2),
+  unit: z.string().min(1),
+  price: z.number().positive(),
+  stock: z.number().int().min(0),
+  color: z.string().default('#F1E0B8'),
+  tag: z.string().optional(),
+  imageUrl: z.string().url().optional(),
+});
+
+const productUpdateSchema = productCreateSchema.partial();
 
 const geocodeSchema = z.object({
   address: z.string().min(5),
@@ -489,6 +568,140 @@ export function createApiRouter(onOrderEvent: (orderId: string, payload: OrderEv
     });
   });
 
+  router.post('/register/customer', async (request, response) => {
+    const parsed = customerRegistrationSchema.safeParse(request.body);
+
+    if (!parsed.success) {
+      return response.status(400).json({ error: 'Invalid customer registration payload.' });
+    }
+
+    const user = await upsertUser({
+      _id: `user-${parsed.data.phone.replace(/[^\d]/g, '')}`,
+      name: parsed.data.name,
+      phone: parsed.data.phone,
+      email: parsed.data.email?.toLowerCase(),
+      role: 'customer',
+      preferredLanguage: parsed.data.preferredLanguage,
+      authProvider: 'phone',
+      addresses: [parsed.data.address],
+    });
+
+    return response.status(201).json({
+      ...buildAuthResponse(user),
+      message: 'Customer account created successfully.',
+    });
+  });
+
+  router.post('/register/shop-owner', async (request, response) => {
+    const parsed = shopOwnerRegistrationSchema.safeParse(request.body);
+
+    if (!parsed.success) {
+      return response.status(400).json({ error: 'Invalid shop owner registration payload.' });
+    }
+
+    const existingShop = await findShopByPhone(parsed.data.phone);
+
+    if (existingShop) {
+      return response.status(409).json({ error: 'A shop with this phone number already exists.' });
+    }
+
+    const ownerUserId = `user-shop-${randomUUID()}`;
+    const owner = await upsertUser({
+      _id: ownerUserId,
+      name: parsed.data.ownerName,
+      phone: parsed.data.phone,
+      email: parsed.data.email?.toLowerCase(),
+      role: 'shop_owner',
+      preferredLanguage: parsed.data.preferredLanguage,
+      authProvider: 'phone',
+      addresses: [
+        {
+          label: 'Store',
+          line1: parsed.data.addressLine1,
+          line2: parsed.data.addressLine2,
+          district: parsed.data.district,
+          pincode: parsed.data.pincode,
+        },
+      ],
+    });
+
+    const shop = await createShop({
+      _id: `shop-${randomUUID()}`,
+      name: parsed.data.shopName,
+      ownerName: parsed.data.ownerName,
+      phone: parsed.data.phone,
+      type: parsed.data.type,
+      area: parsed.data.area,
+      addressLine1: parsed.data.addressLine1,
+      addressLine2: parsed.data.addressLine2,
+      district: parsed.data.district,
+      pincode: parsed.data.pincode,
+      location: parsed.data.location,
+      isOpen: false,
+      rating: 0,
+      onboardedVia: 'dashboard',
+      accentColor: parsed.data.accentColor,
+      description: parsed.data.description,
+      offer: parsed.data.offer,
+      imageUrl: parsed.data.storeImageUrl,
+      approvalStatus: 'pending',
+      ownerUserId,
+    });
+
+    const token = jwt.sign(
+      { sub: shop._id, role: 'shop_owner', phone: shop.phone },
+      env.JWT_SECRET,
+      { expiresIn: '7d' },
+    );
+
+    return response.status(201).json({
+      token,
+      user: owner,
+      shop,
+      message: 'Shop submitted for admin approval. You can continue adding products while approval is pending.',
+    });
+  });
+
+  router.post('/register/rider', async (request, response) => {
+    const parsed = riderRegistrationSchema.safeParse(request.body);
+
+    if (!parsed.success) {
+      return response.status(400).json({ error: 'Invalid rider registration payload.' });
+    }
+
+    const existingRider = await findRiderByPhone(parsed.data.phone);
+
+    if (existingRider) {
+      return response.status(409).json({ error: 'A rider with this phone number already exists.' });
+    }
+
+    const rider = await createRider({
+      _id: `rider-${randomUUID()}`,
+      name: parsed.data.name,
+      phone: parsed.data.phone,
+      age: parsed.data.age,
+      vehicleType: parsed.data.vehicleType,
+      photoUrl: parsed.data.photoUrl,
+      isActive: false,
+      currentLocation: parsed.data.currentLocation,
+      approvalStatus: 'pending',
+      serviceRadiusKm: 10,
+      maxServiceRadiusKm: 17,
+    });
+
+    const token = jwt.sign(
+      { sub: rider._id, role: 'rider', phone: rider.phone },
+      env.JWT_SECRET,
+      { expiresIn: '7d' },
+    );
+
+    return response.status(201).json({
+      token,
+      rider,
+      message: 'Rider profile submitted for admin approval.',
+    });
+  });
+
   router.post('/maps/geocode', async (request, response) => {
     const parsed = geocodeSchema.safeParse(request.body);
 
@@ -525,6 +738,7 @@ export function createApiRouter(onOrderEvent: (orderId: string, payload: OrderEv
     const shops = await listShops();
 
     const nearbyShops = shops
+      .filter((shop) => shop.approvalStatus === 'approved' && shop.isOpen)
       .map((shop) => {
         const distanceKm = haversineDistanceKm(customerLocation, shop.location);
         return {
@@ -536,6 +750,7 @@ export function createApiRouter(onOrderEvent: (orderId: string, payload: OrderEv
           accentColor: shop.accentColor,
           description: shop.description,
           offer: shop.offer,
+          imageUrl: shop.imageUrl,
           distanceKm: Number(distanceKm.toFixed(2)),
           etaMinutes: estimateEtaMinutes(distanceKm),
         };
@@ -562,10 +777,16 @@ export function createApiRouter(onOrderEvent: (orderId: string, payload: OrderEv
         name: shop.name,
         type: shop.type,
         area: shop.area,
+        addressLine1: shop.addressLine1,
+        addressLine2: shop.addressLine2,
+        district: shop.district,
+        pincode: shop.pincode,
         rating: shop.rating,
         accentColor: shop.accentColor,
         description: shop.description,
         offer: shop.offer,
+        imageUrl: shop.imageUrl,
+        approvalStatus: shop.approvalStatus,
       },
       products: products.map((product) => ({
         id: product._id,
@@ -578,6 +799,7 @@ export function createApiRouter(onOrderEvent: (orderId: string, payload: OrderEv
         stock: product.stock,
         color: product.color,
         tag: product.tag,
+        imageUrl: product.imageUrl,
       })),
     });
   });
@@ -596,6 +818,10 @@ export function createApiRouter(onOrderEvent: (orderId: string, payload: OrderEv
       phone: parsed.data.phone,
       type: parsed.data.type,
       area: parsed.data.area,
+      addressLine1: parsed.data.addressLine1,
+      addressLine2: parsed.data.addressLine2,
+      district: parsed.data.district,
+      pincode: parsed.data.pincode,
       location: parsed.data.location,
       isOpen: true,
       rating: 4.5,
@@ -603,6 +829,8 @@ export function createApiRouter(onOrderEvent: (orderId: string, payload: OrderEv
       accentColor: parsed.data.accentColor,
       description: parsed.data.description,
       offer: parsed.data.offer,
+      imageUrl: parsed.data.imageUrl,
+      approvalStatus: 'approved',
     });
 
     return response.status(201).json({ shop });
@@ -692,6 +920,83 @@ export function createApiRouter(onOrderEvent: (orderId: string, payload: OrderEv
     return response.json({ shop, insights });
   });
 
+  router.get('/shops/:id', async (request, response) => {
+    const shop = await getShopById(request.params.id);
+
+    if (!shop) {
+      return response.status(404).json({ error: 'Shop not found.' });
+    }
+
+    return response.json({ shop });
+  });
+
+  router.patch('/shops/:id', async (request, response) => {
+    const parsed = shopUpdateSchema.safeParse(request.body);
+
+    if (!parsed.success) {
+      return response.status(400).json({ error: 'Invalid shop update payload.' });
+    }
+
+    const shop = await updateShop(request.params.id, parsed.data);
+
+    if (!shop) {
+      return response.status(404).json({ error: 'Shop not found.' });
+    }
+
+    return response.json({ shop });
+  });
+
+  router.post('/shops/:id/products', async (request, response) => {
+    const parsed = productCreateSchema.safeParse(request.body);
+
+    if (!parsed.success) {
+      return response.status(400).json({ error: 'Invalid product payload.' });
+    }
+
+    const shop = await getShopById(request.params.id);
+
+    if (!shop) {
+      return response.status(404).json({ error: 'Shop not found.' });
+    }
+
+    const product = await createProduct({
+      _id: `product-${randomUUID()}`,
+      shopId: request.params.id,
+      ...parsed.data,
+    });
+
+    return response.status(201).json({ product });
+  });
+
+  router.patch('/shops/:shopId/products/:productId', async (request, response) => {
+    const parsed = productUpdateSchema.safeParse(request.body);
+
+    if (!parsed.success) {
+      return response.status(400).json({ error: 'Invalid product update payload.' });
+    }
+
+    const product = await getProductById(request.params.productId);
+
+    if (!product || product.shopId !== request.params.shopId) {
+      return response.status(404).json({ error: 'Product not found for this shop.' });
+    }
+
+    const updatedProduct = await updateProduct(request.params.productId, parsed.data);
+
+    return response.json({ product: updatedProduct });
+  });
+
+  router.delete('/shops/:shopId/products/:productId', async (request, response) => {
+    const product = await getProductById(request.params.productId);
+
+    if (!product || product.shopId !== request.params.shopId) {
+      return response.status(404).json({ error: 'Product not found for this shop.' });
+    }
+
+    await deleteProduct(request.params.productId);
+    return response.json({ success: true });
+  });
+
   router.post('/orders', async (request, response) => {
     const parsed = createOrderSchema.safeParse(request.body);
 
@@ -727,7 +1032,10 @@ export function createApiRouter(onOrderEvent: (orderId: string, payload: OrderEv
     }
 
     const riders = await listRiders();
-    const rider = riders.find((candidate) => candidate.isActive) ?? null;
+    const rider =
+      riders.find(
+        (candidate) => candidate.isActive && candidate.approvalStatus === 'approved',
+      ) ?? null;
     const deliveryFee = 20;
     const subtotal = items.reduce((sum, item) => sum + item.product.price * item.qty, 0);
     const totalAmount = subtotal + deliveryFee;
@@ -889,8 +1197,14 @@ export function createApiRouter(onOrderEvent: (orderId: string, payload: OrderEv
       _id: `rider-${randomUUID()}`,
       name: parsed.data.name,
       phone: parsed.data.phone,
+      age: parsed.data.age,
+      vehicleType: parsed.data.vehicleType,
+      photoUrl: parsed.data.photoUrl,
       isActive: true,
       currentLocation: parsed.data.currentLocation,
+      approvalStatus: 'approved',
+      serviceRadiusKm: 10,
+      maxServiceRadiusKm: 17,
     });
 
     return response.status(201).json({ rider });
@@ -1074,9 +1388,18 @@ export function createApiRouter(onOrderEvent: (orderId: string, payload: OrderEv
       totalOrders: orders.length,
       activeOrders: orders.filter((order) => order.status !== 'delivered' && order.status !== 'cancelled')
         .length,
-      activeShops: shops.filter((shop) => shop.isOpen).length,
-      activeRiders: riders.filter((rider) => rider.isActive).length,
+      activeShops: shops.filter((shop) => shop.isOpen && shop.approvalStatus === 'approved').length,
+      activeRiders: riders.filter((rider) => rider.isActive && rider.approvalStatus === 'approved').length,
       gmv: orders.reduce((sum, order) => sum + order.totalAmount, 0),
+    });
+  });
+
+  router.get('/admin/approvals', async (_request, response) => {
+    const [shops, riders] = await Promise.all([listShops(), listRiders()]);
+
+    return response.json({
+      pendingShops: shops.filter((shop) => shop.approvalStatus === 'pending'),
+      pendingRiders: riders.filter((rider) => rider.approvalStatus === 'pending'),
     });
   });
 
@@ -1155,6 +1478,10 @@ export function createApiRouter(onOrderEvent: (orderId: string, payload: OrderEv
       phone: parsed.data.phone,
       type: parsed.data.type,
       area: parsed.data.area,
+      addressLine1: parsed.data.addressLine1,
+      addressLine2: parsed.data.addressLine2,
+      district: parsed.data.district,
+      pincode: parsed.data.pincode,
       location: parsed.data.location,
       isOpen: true,
       rating: 4.5,
@@ -1162,6 +1489,8 @@ export function createApiRouter(onOrderEvent: (orderId: string, payload: OrderEv
       accentColor: parsed.data.accentColor,
       description: parsed.data.description,
       offer: parsed.data.offer,
+      imageUrl: parsed.data.imageUrl,
+      approvalStatus: 'approved',
     });
 
     return response.status(201).json({ shop });
@@ -1183,9 +1512,41 @@ export function createApiRouter(onOrderEvent: (orderId: string, payload: OrderEv
     return response.json({ shop });
   });
 
+  router.patch('/admin/shops/:id/approval', async (request, response) => {
+    const parsed = approvalDecisionSchema.safeParse(request.body);
+
+    if (!parsed.success) {
+      return response.status(400).json({ error: 'Invalid shop approval payload.' });
+    }
+
+    const shop = await updateShopApprovalStatus(request.params.id, parsed.data.approvalStatus);
+
+    if (!shop) {
+      return response.status(404).json({ error: 'Shop not found.' });
+    }
+
+    return response.json({ shop });
+  });
+
   router.get('/admin/riders', async (_request, response) => {
     const riders = await listRiders();
     return response.json({ riders });
+  });
+
+  router.patch('/admin/riders/:id/approval', async (request, response) => {
+    const parsed = approvalDecisionSchema.safeParse(request.body);
+
+    if (!parsed.success) {
+      return response.status(400).json({ error: 'Invalid rider approval payload.' });
+    }
+
+    const rider = await updateRiderApprovalStatus(request.params.id, parsed.data.approvalStatus);
+
+    if (!rider) {
+      return response.status(404).json({ error: 'Rider not found.' });
+    }
+
+    return response.json({ rider });
   });
 
   router.get('/admin/live-map', async (_request, response) => {

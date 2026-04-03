@@ -17,6 +17,7 @@ import {
   demoUsers,
 } from '../seed/demoData.js';
 import type {
+  ApprovalStatus,
   AgentLogRecord,
   Coordinates,
   OrderRecord,
@@ -301,6 +302,57 @@ export async function getProductById(productId: string) {
   return memory.products.find((product) => product._id === productId) ?? null;
 }
 
+export async function createProduct(product: ProductRecord) {
+  if (isDatabaseConnected()) {
+    await ProductModel.create(product);
+    return (await ProductModel.findById(product._id).lean()) as ProductRecord;
+  }
+
+  memory.products.push(product);
+  return product;
+}
+
+export async function updateProduct(
+  productId: string,
+  updates: Partial<Omit<ProductRecord, '_id' | 'shopId'>>,
+) {
+  if (isDatabaseConnected()) {
+    await ProductModel.updateOne({ _id: productId }, updates);
+    return (await ProductModel.findById(productId).lean()) as ProductRecord | null;
+  }
+
+  const targetProduct = memory.products.find((product) => product._id === productId);
+
+  if (!targetProduct) {
+    return null;
+  }
+
+  Object.assign(targetProduct, updates);
+  return targetProduct;
+}
+
+export async function deleteProduct(productId: string) {
+  if (isDatabaseConnected()) {
+    const existing = (await ProductModel.findById(productId).lean()) as ProductRecord | null;
+
+    if (!existing) {
+      return null;
+    }
+
+    await ProductModel.deleteOne({ _id: productId });
+    return existing;
+  }
+
+  const index = memory.products.findIndex((product) => product._id === productId);
+
+  if (index < 0) {
+    return null;
+  }
+
+  const [deleted] = memory.products.splice(index, 1);
+  return deleted;
+}
+
 export async function listRiders() {
   if (isDatabaseConnected()) {
     return (await RiderModel.find().lean()) as RiderRecord[];
@@ -464,6 +516,10 @@ export async function updateShop(
   return targetShop;
 }
 
+export async function updateShopApprovalStatus(shopId: string, approvalStatus: ApprovalStatus) {
+  return updateShop(shopId, { approvalStatus });
+}
+
 export async function getRiderById(riderId: string) {
   if (isDatabaseConnected()) {
     return (await RiderModel.findById(riderId).lean()) as RiderRecord | null;
@@ -507,6 +563,13 @@ export async function updateRider(
 
   Object.assign(targetRider, updates);
   return targetRider;
+}
+
+export async function updateRiderApprovalStatus(
+  riderId: string,
+  approvalStatus: ApprovalStatus,
+) {
+  return updateRider(riderId, { approvalStatus });
 }
 
 export async function updateRiderLocation(riderId: string, currentLocation: Coordinates) {

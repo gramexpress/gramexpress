@@ -12,6 +12,7 @@ const productSchema = new Schema(
     stock: { type: Number, required: true },
     color: { type: String, required: true },
     tag: String,
+    imageUrl: String,
   },
   { versionKey: false },
 );
