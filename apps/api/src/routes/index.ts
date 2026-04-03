@@ -15,9 +15,11 @@ import {
   createRider,
   createShop,
   assignRiderToOrder,
+  findShopByPhone,
   getOrderById,
   getProductById,
   getRiderById,
+  getShopInsights,
   getShopById,
   listAgentLogs,
   listOrders,
@@ -98,6 +100,10 @@ const shopRegistrationSchema = z.object({
   accentColor: z.string().default('#2D6A4F'),
   description: z.string().default('Local partner store'),
   offer: z.string().default('Fresh local delivery'),
+});
+
+const shopLoginSchema = z.object({
+  phone: z.string().min(10),
 });
 
 const shopUpdateSchema = z.object({
@@ -414,6 +420,28 @@ export function createApiRouter(onOrderEvent: (orderId: string, payload: OrderEv
     return response.status(201).json({ shop });
   });
 
+  router.post('/shop-auth/login', async (request, response) => {
+    const parsed = shopLoginSchema.safeParse(request.body);
+
+    if (!parsed.success) {
+      return response.status(400).json({ error: 'Invalid shop login payload.' });
+    }
+
+    const shop = await findShopByPhone(parsed.data.phone);
+
+    if (!shop) {
+      return response.status(404).json({ error: 'Shop account not found for this phone.' });
+    }
+
+    const token = jwt.sign(
+      { sub: shop._id, role: 'shop_owner', phone: shop.phone },
+      env.JWT_SECRET,
+      { expiresIn: '7d' },
+    );
+
+    return response.json({ token, shop });
+  });
+
   router.patch('/shops/:id/open-status', async (request, response) => {
     const parsed = z.object({ isOpen: z.boolean() }).safeParse(request.body);
 
@@ -441,6 +469,17 @@ export function createApiRouter(onOrderEvent: (orderId: string, payload: OrderEv
     }
 
     return response.json({ shop, orders });
+  });
+
+  router.get('/shops/:id/insights', async (request, response) => {
+    const shop = await getShopById(request.params.id);
+
+    if (!shop) {
+      return response.status(404).json({ error: 'Shop not found.' });
+    }
+
+    const insights = await getShopInsights(request.params.id);
+    return response.json({ shop, insights });
   });
 
   router.post('/orders', async (request, response) => {

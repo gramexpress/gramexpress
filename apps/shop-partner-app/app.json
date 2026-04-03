@@ -1,0 +1,30 @@
+{
+  "expo": {
+    "name": "GramExpress Shop",
+    "slug": "gramexpress-shop-partner",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "../customer-app/assets/icon.png",
+    "userInterfaceStyle": "light",
+    "newArchEnabled": true,
+    "splash": {
+      "image": "../customer-app/assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#FDF6EC"
+    },
+    "ios": {
+      "supportsTablet": true
+    },
+    "android": {
+      "adaptiveIcon": {
+        "foregroundImage": "../customer-app/assets/adaptive-icon.png",
+        "backgroundColor": "#FDF6EC"
+      },
+      "edgeToEdgeEnabled": true,
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "../customer-app/assets/favicon.png"
+    }
+  }
+}

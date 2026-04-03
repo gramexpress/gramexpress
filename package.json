@@ -11,6 +11,9 @@
     "customer:android": "npm --workspace apps/customer-app run android",
     "customer:tunnel": "npm --workspace apps/customer-app run tunnel",
     "customer:web": "npm --workspace apps/customer-app run web",
+    "shop:start": "npm --workspace apps/shop-partner-app run start",
+    "shop:android": "npm --workspace apps/shop-partner-app run android",
+    "shop:tunnel": "npm --workspace apps/shop-partner-app run tunnel",
     "dev": "npm run api:dev"
   }
 }

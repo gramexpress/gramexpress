@@ -253,6 +253,14 @@ export async function getShopById(shopId: string) {
   return memory.shops.find((shop) => shop._id === shopId) ?? null;
 }
 
+export async function findShopByPhone(phone: string) {
+  if (isDatabaseConnected()) {
+    return (await ShopModel.findOne({ phone }).lean()) as ShopRecord | null;
+  }
+
+  return memory.shops.find((shop) => shop.phone === phone) ?? null;
+}
+
 export async function listProducts() {
   if (isDatabaseConnected()) {
     return (await ProductModel.find().lean()) as ProductRecord[];
@@ -323,6 +331,35 @@ export async function listOrdersByRider(riderId: string) {
   return memory.orders
     .filter((order) => order.riderId === riderId)
     .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
+}
+
+export async function getShopInsights(shopId: string) {
+  const orders = await listOrdersByShop(shopId);
+  const products = await listProductsByShop(shopId);
+
+  const totalRevenue = orders.reduce((sum, order) => sum + order.totalAmount, 0);
+  const topProducts = products
+    .map((product) => {
+      const unitsSold = orders.reduce((sum, order) => {
+        const matched = order.items.find((item) => item.productId === product._id);
+        return sum + (matched?.qty ?? 0);
+      }, 0);
+
+      return {
+        productId: product._id,
+        name: product.name,
+        unitsSold,
+      };
+    })
+    .sort((left, right) => right.unitsSold - left.unitsSold)
+    .slice(0, 5);
+
+  return {
+    totalOrders: orders.length,
+    totalRevenue,
+    averageOrderValue: orders.length ? Number((totalRevenue / orders.length).toFixed(2)) : 0,
+    topProducts,
+  };
 }
 
 export async function getOrderById(orderId: string) {
