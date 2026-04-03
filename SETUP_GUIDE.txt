@@ -1,0 +1,90 @@
+GRAMEXPRESS SETUP GUIDE
+
+1. INSTALL
+- From the repo root: npm install
+
+2. MONGODB COMPASS AND LOCAL DATABASE
+- Install MongoDB Community Server if it is not already running on your laptop.
+- Open MongoDB Compass.
+- Connect using: mongodb://127.0.0.1:27017
+- Create a database named: gramexpress
+- Create apps/api/.env from apps/api/.env.example
+- Set:
+  PORT=3000
+  NODE_ENV=development
+  CLIENT_ORIGIN=*
+  JWT_SECRET=gramexpress-dev-secret
+  MONGODB_URI=mongodb://127.0.0.1:27017/gramexpress
+  SEED_DEMO_DATA=true
+
+3. CUSTOMER APP ENV
+- Create apps/customer-app/.env from apps/customer-app/.env.example
+- Set EXPO_PUBLIC_API_URL to your laptop IP when using Expo Go over Wi-Fi.
+- Example:
+  EXPO_PUBLIC_API_URL=http://192.168.1.20:3000
+
+4. ADMIN DASHBOARD ENV
+- Create apps/admin-dashboard/.env from apps/admin-dashboard/.env.example if you want to point the dashboard at a different API URL.
+
+5. GOOGLE MAPS SETUP
+- Go to Google Cloud Console.
+- Create or choose a project.
+- Enable:
+  Maps JavaScript API
+  Geocoding API
+  Distance Matrix API
+- Create an API key.
+- Add the key to apps/api/.env:
+  GOOGLE_MAPS_API_KEY=your_google_maps_key
+- This powers geocoding and ETA estimation in the backend.
+
+6. FIREBASE SETUP
+- Go to Firebase Console and create a project.
+- Enable Authentication providers you want to use.
+- Open Project Settings > Service Accounts > Generate New Private Key.
+- Add these to apps/api/.env:
+  FIREBASE_PROJECT_ID=your_project_id
+  FIREBASE_CLIENT_EMAIL=your_service_account_email
+  FIREBASE_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\\n...\\n-----END PRIVATE KEY-----\\n"
+- Keep the \n escapes inside the .env value.
+- This is used by the backend for Firebase token verification and FCM push notifications.
+
+7. RAZORPAY SETUP
+- Create a Razorpay account and use Test Mode first.
+- Get your Key ID and Key Secret from the Razorpay dashboard.
+- Add these to apps/api/.env:
+  RAZORPAY_KEY_ID=your_razorpay_key_id
+  RAZORPAY_KEY_SECRET=your_razorpay_key_secret
+  RAZORPAY_WEBHOOK_SECRET=your_webhook_secret
+- The backend order creation and signature verification routes use these values.
+
+8. RUN EVERYTHING
+- Terminal 1:
+  npm run api:start
+- Terminal 2:
+  npm run customer:start
+- Terminal 3:
+  npm run admin:dev
+
+9. EXPO GO
+- Keep the phone and laptop on the same Wi-Fi.
+- Open Expo Go on Android.
+- Scan the QR code from the customer app terminal.
+- If LAN mode is unreliable, run:
+  npm run customer:tunnel
+- When using tunnel, still point EXPO_PUBLIC_API_URL to your laptop IP unless your API is publicly reachable.
+
+10. ROLE FLOWS NOW AVAILABLE IN THE SINGLE CUSTOMER APP
+- User: register/login, share location, see nearby shops, add products from multiple shops, place orders
+- Store owner: register with current location and store image, wait for admin approval, manage shop account and product CRUD
+- Rider: register with profile and exact location, wait for admin approval, toggle availability and manage trips
+
+11. ADMIN APPROVAL FLOW
+- Start the dashboard with npm run admin:dev
+- Open http://localhost:5173
+- Use the Pending Approvals section to approve or reject shops and riders
+
+12. IMPORTANT LIMITATIONS TO KNOW
+- Google Sign-In and Firebase phone auth are provider-ready in the backend, but the client still uses prototype entry points unless you wire the native provider SDK flow.
+- Razorpay backend support is ready, but a fully native mobile checkout flow still needs the frontend SDK integration you choose for Expo or a custom dev build.
+- Real live map rendering is still represented as a live coordinate feed in the admin dashboard rather than a rendered map widget.

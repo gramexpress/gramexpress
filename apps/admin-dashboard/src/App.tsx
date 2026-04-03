@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Bar,
   BarChart,
@@ -42,6 +42,7 @@ type Shop = {
   ownerName: string;
   type: string;
   area: string;
+  approvalStatus?: 'pending' | 'approved' | 'rejected';
   isOpen: boolean;
   rating: number;
 };
@@ -50,6 +51,7 @@ type Rider = {
   _id: string;
   name: string;
   phone: string;
+  approvalStatus?: 'pending' | 'approved' | 'rejected';
   isActive: boolean;
 };
 
@@ -59,6 +61,31 @@ type AgentLog = {
   action: string;
   confidence: number;
   createdAt: string;
+};
+
+type ApprovalShop = {
+  _id: string;
+  name: string;
+  ownerName: string;
+  type: string;
+  area: string;
+  phone: string;
+  district?: string;
+  approvalStatus: 'pending' | 'approved' | 'rejected';
+};
+
+type ApprovalRider = {
+  _id: string;
+  name: string;
+  phone: string;
+  age: number;
+  vehicleType: 'electric' | 'petrol';
+  approvalStatus: 'pending' | 'approved' | 'rejected';
+};
+
+type ApprovalsPayload = {
+  pendingShops: ApprovalShop[];
+  pendingRiders: ApprovalRider[];
 };
 
 async function fetchJson<T>(path: string) {
@@ -71,58 +98,113 @@ async function fetchJson<T>(path: string) {
   return (await response.json()) as T;
 }
 
+async function patchJson<T>(path: string, body: Record<string, string>) {
+  const response = await fetch(`${apiBase}${path}`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(body),
+  });
+
+  if (!response.ok) {
+    throw new Error(`Failed to update ${path}`);
+  }
+
+  return (await response.json()) as T;
+}
+
 export default function App() {
   const [overview, setOverview] = useState<Overview | null>(null);
   const [analytics, setAnalytics] = useState<Analytics | null>(null);
   const [liveMap, setLiveMap] = useState<LiveMap | null>(null);
   const [shops, setShops] = useState<Shop[]>([]);
   const [riders, setRiders] = useState<Rider[]>([]);
+  const [pendingShops, setPendingShops] = useState<ApprovalShop[]>([]);
+  const [pendingRiders, setPendingRiders] = useState<ApprovalRider[]>([]);
   const [logs, setLogs] = useState<AgentLog[]>([]);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [actionMessage, setActionMessage] = useState<string | null>(null);
+  const [loadingApprovalKey, setLoadingApprovalKey] = useState<string | null>(null);
+
+  const loadDashboard = useCallback(async (mounted = true) => {
+    try {
+      const [
+        overviewPayload,
+        analyticsPayload,
+        mapPayload,
+        shopsPayload,
+        ridersPayload,
+        approvalsPayload,
+        logsPayload,
+      ] = await Promise.all([
+        fetchJson<Overview>('/admin/overview'),
+        fetchJson<Analytics>('/admin/analytics'),
+        fetchJson<LiveMap>('/admin/live-map'),
+        fetchJson<{ shops: Shop[] }>('/admin/shops'),
+        fetchJson<{ riders: Rider[] }>('/admin/riders'),
+        fetchJson<ApprovalsPayload>('/admin/approvals'),
+        fetchJson<{ logs: AgentLog[] }>('/admin/agent-logs'),
+      ]);
+
+      if (!mounted) {
+        return;
+      }
+
+      setOverview(overviewPayload);
+      setAnalytics(analyticsPayload);
+      setLiveMap(mapPayload);
+      setShops(shopsPayload.shops);
+      setRiders(ridersPayload.riders);
+      setPendingShops(approvalsPayload.pendingShops);
+      setPendingRiders(approvalsPayload.pendingRiders);
+      setLogs(logsPayload.logs.slice(0, 8));
+      setErrorMessage(null);
+    } catch (error) {
+      if (mounted) {
+        setErrorMessage(error instanceof Error ? error.message : 'Unable to load admin dashboard.');
+      }
+    }
+  }, []);
 
   useEffect(() => {
     let mounted = true;
 
-    async function loadDashboard() {
-      try {
-        const [overviewPayload, analyticsPayload, mapPayload, shopsPayload, ridersPayload, logsPayload] =
-          await Promise.all([
-            fetchJson<Overview>('/admin/overview'),
-            fetchJson<Analytics>('/admin/analytics'),
-            fetchJson<LiveMap>('/admin/live-map'),
-            fetchJson<{ shops: Shop[] }>('/admin/shops'),
-            fetchJson<{ riders: Rider[] }>('/admin/riders'),
-            fetchJson<{ logs: AgentLog[] }>('/admin/agent-logs'),
-          ]);
-
-        if (!mounted) {
-          return;
-        }
-
-        setOverview(overviewPayload);
-        setAnalytics(analyticsPayload);
-        setLiveMap(mapPayload);
-        setShops(shopsPayload.shops);
-        setRiders(ridersPayload.riders);
-        setLogs(logsPayload.logs.slice(0, 8));
-        setErrorMessage(null);
-      } catch (error) {
-        if (mounted) {
-          setErrorMessage(error instanceof Error ? error.message : 'Unable to load admin dashboard.');
-        }
-      }
-    }
-
-    void loadDashboard();
+    void loadDashboard(mounted);
     const interval = window.setInterval(() => {
-      void loadDashboard();
+      void loadDashboard(mounted);
     }, 15000);
 
     return () => {
       mounted = false;
       window.clearInterval(interval);
     };
-  }, []);
+  }, [loadDashboard]);
+
+  async function handleApproval(
+    entity: 'shops' | 'riders',
+    id: string,
+    approvalStatus: 'approved' | 'rejected',
+  ) {
+    try {
+      setLoadingApprovalKey(`${entity}-${id}-${approvalStatus}`);
+      setActionMessage(null);
+
+      await patchJson(
+        entity === 'shops' ? `/admin/shops/${id}/approval` : `/admin/riders/${id}/approval`,
+        { approvalStatus },
+      );
+
+      await loadDashboard(true);
+      setActionMessage(
+        `${entity === 'shops' ? 'Shop' : 'Rider'} ${approvalStatus === 'approved' ? 'approved' : 'rejected'} successfully.`,
+      );
+    } catch (error) {
+      setActionMessage(error instanceof Error ? error.message : 'Unable to update approval.');
+    } finally {
+      setLoadingApprovalKey(null);
+    }
+  }
 
   const metrics = useMemo(
     () => [
@@ -145,6 +227,7 @@ export default function App() {
             Live visibility into rural commerce operations across customers, shops, riders, and AI agent decisions.
           </p>
           {errorMessage ? <p className="mt-4 text-sm text-amber-200">{errorMessage}</p> : null}
+          {actionMessage ? <p className="mt-2 text-sm text-emerald-100">{actionMessage}</p> : null}
         </div>
 
         <div className="grid gap-4 md:grid-cols-3 xl:grid-cols-5">
@@ -155,6 +238,112 @@ export default function App() {
             </div>
           ))}
         </div>
+
+        <section className="mt-8 rounded-3xl border border-stone-200 bg-white p-6 shadow-sm">
+          <div className="mb-4 flex items-start justify-between gap-4">
+            <div>
+              <h2 className="text-xl font-bold">Pending Approvals</h2>
+              <p className="text-sm text-stone-500">
+                Review new shop-owner and rider submissions before they become active in the platform.
+              </p>
+            </div>
+            <div className="rounded-full bg-orange-100 px-4 py-2 text-sm font-semibold text-orange-700">
+              {pendingShops.length + pendingRiders.length} awaiting review
+            </div>
+          </div>
+
+          <div className="grid gap-6 xl:grid-cols-2">
+            <div className="rounded-2xl border border-stone-200 p-4">
+              <div className="mb-4 flex items-center justify-between">
+                <h3 className="text-lg font-semibold">Shops</h3>
+                <span className="text-sm text-stone-500">{pendingShops.length} pending</span>
+              </div>
+              <div className="space-y-3">
+                {pendingShops.length === 0 ? (
+                  <p className="rounded-2xl bg-stone-50 p-4 text-sm text-stone-500">No shop approvals are waiting right now.</p>
+                ) : (
+                  pendingShops.map((shop) => (
+                    <div key={shop._id} className="rounded-2xl bg-stone-50 p-4">
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <p className="font-semibold text-forest">{shop.name}</p>
+                          <p className="text-sm text-stone-600">{shop.ownerName} • {shop.phone}</p>
+                          <p className="mt-1 text-sm capitalize text-stone-500">
+                            {shop.type} • {shop.area} • {shop.district ?? 'District pending'}
+                          </p>
+                        </div>
+                        <span className="rounded-full bg-orange-100 px-3 py-1 text-xs font-semibold text-orange-700">
+                          Pending
+                        </span>
+                      </div>
+                      <div className="mt-4 flex gap-3">
+                        <button
+                          className="rounded-full bg-forest px-4 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-60"
+                          disabled={loadingApprovalKey === `shops-${shop._id}-approved`}
+                          onClick={() => void handleApproval('shops', shop._id, 'approved')}
+                        >
+                          {loadingApprovalKey === `shops-${shop._id}-approved` ? 'Approving...' : 'Approve'}
+                        </button>
+                        <button
+                          className="rounded-full bg-stone-200 px-4 py-2 text-sm font-semibold text-stone-700 disabled:cursor-not-allowed disabled:opacity-60"
+                          disabled={loadingApprovalKey === `shops-${shop._id}-rejected`}
+                          onClick={() => void handleApproval('shops', shop._id, 'rejected')}
+                        >
+                          {loadingApprovalKey === `shops-${shop._id}-rejected` ? 'Rejecting...' : 'Reject'}
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-stone-200 p-4">
+              <div className="mb-4 flex items-center justify-between">
+                <h3 className="text-lg font-semibold">Riders</h3>
+                <span className="text-sm text-stone-500">{pendingRiders.length} pending</span>
+              </div>
+              <div className="space-y-3">
+                {pendingRiders.length === 0 ? (
+                  <p className="rounded-2xl bg-stone-50 p-4 text-sm text-stone-500">No rider approvals are waiting right now.</p>
+                ) : (
+                  pendingRiders.map((rider) => (
+                    <div key={rider._id} className="rounded-2xl bg-stone-50 p-4">
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <p className="font-semibold text-forest">{rider.name}</p>
+                          <p className="text-sm text-stone-600">{rider.phone}</p>
+                          <p className="mt-1 text-sm capitalize text-stone-500">
+                            {rider.vehicleType} vehicle • Age {rider.age}
+                          </p>
+                        </div>
+                        <span className="rounded-full bg-orange-100 px-3 py-1 text-xs font-semibold text-orange-700">
+                          Pending
+                        </span>
+                      </div>
+                      <div className="mt-4 flex gap-3">
+                        <button
+                          className="rounded-full bg-forest px-4 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-60"
+                          disabled={loadingApprovalKey === `riders-${rider._id}-approved`}
+                          onClick={() => void handleApproval('riders', rider._id, 'approved')}
+                        >
+                          {loadingApprovalKey === `riders-${rider._id}-approved` ? 'Approving...' : 'Approve'}
+                        </button>
+                        <button
+                          className="rounded-full bg-stone-200 px-4 py-2 text-sm font-semibold text-stone-700 disabled:cursor-not-allowed disabled:opacity-60"
+                          disabled={loadingApprovalKey === `riders-${rider._id}-rejected`}
+                          onClick={() => void handleApproval('riders', rider._id, 'rejected')}
+                        >
+                          {loadingApprovalKey === `riders-${rider._id}-rejected` ? 'Rejecting...' : 'Reject'}
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+        </section>
 
         <div className="mt-8 grid gap-6 lg:grid-cols-[1.2fr_0.8fr]">
           <section className="rounded-3xl border border-stone-200 bg-white p-6 shadow-sm">
@@ -260,6 +449,7 @@ export default function App() {
                     <th className="px-4 py-3">Shop</th>
                     <th className="px-4 py-3">Type</th>
                     <th className="px-4 py-3">Area</th>
+                    <th className="px-4 py-3">Approval</th>
                     <th className="px-4 py-3">Open</th>
                   </tr>
                 </thead>
@@ -272,6 +462,7 @@ export default function App() {
                       </td>
                       <td className="px-4 py-3 capitalize">{shop.type}</td>
                       <td className="px-4 py-3">{shop.area}</td>
+                      <td className="px-4 py-3 capitalize">{shop.approvalStatus ?? 'approved'}</td>
                       <td className="px-4 py-3">{shop.isOpen ? 'Yes' : 'No'}</td>
                     </tr>
                   ))}
@@ -291,6 +482,7 @@ export default function App() {
                   <tr>
                     <th className="px-4 py-3">Rider</th>
                     <th className="px-4 py-3">Phone</th>
+                    <th className="px-4 py-3">Approval</th>
                     <th className="px-4 py-3">Active</th>
                   </tr>
                 </thead>
@@ -299,6 +491,7 @@ export default function App() {
                     <tr key={rider._id} className="border-t border-stone-200">
                       <td className="px-4 py-3 font-medium">{rider.name}</td>
                       <td className="px-4 py-3">{rider.phone}</td>
+                      <td className="px-4 py-3 capitalize">{rider.approvalStatus ?? 'approved'}</td>
                       <td className="px-4 py-3">{rider.isActive ? 'Yes' : 'No'}</td>
                     </tr>
                   ))}
