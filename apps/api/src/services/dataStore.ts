@@ -401,12 +401,10 @@ export async function updateOrderStatus(orderId: string, status: OrderStatus) {
 }
 
 export async function assignRiderToOrder(orderId: string, riderId: string | null) {
-  const nextStatus: OrderStatus = riderId ? 'out_for_delivery' : 'confirmed';
-
   if (isDatabaseConnected()) {
     await OrderModel.updateOne(
       { _id: orderId },
-      { riderId, status: nextStatus },
+      { riderId },
     );
     return (await OrderModel.findById(orderId).lean()) as OrderRecord | null;
   }
@@ -418,7 +416,6 @@ export async function assignRiderToOrder(orderId: string, riderId: string | null
   }
 
   targetOrder.riderId = riderId;
-  targetOrder.status = nextStatus;
   return targetOrder;
 }
 
@@ -459,6 +456,14 @@ export async function getRiderById(riderId: string) {
   return memory.riders.find((rider) => rider._id === riderId) ?? null;
 }
 
+export async function findRiderByPhone(phone: string) {
+  if (isDatabaseConnected()) {
+    return (await RiderModel.findOne({ phone }).lean()) as RiderRecord | null;
+  }
+
+  return memory.riders.find((rider) => rider.phone === phone) ?? null;
+}
+
 export async function createRider(rider: RiderRecord) {
   if (isDatabaseConnected()) {
     await RiderModel.create(rider);
@@ -467,6 +472,25 @@ export async function createRider(rider: RiderRecord) {
 
   memory.riders.push(rider);
   return rider;
+}
+
+export async function updateRider(
+  riderId: string,
+  updates: Partial<Omit<RiderRecord, '_id'>>,
+) {
+  if (isDatabaseConnected()) {
+    await RiderModel.updateOne({ _id: riderId }, updates);
+    return (await RiderModel.findById(riderId).lean()) as RiderRecord | null;
+  }
+
+  const targetRider = memory.riders.find((rider) => rider._id === riderId);
+
+  if (!targetRider) {
+    return null;
+  }
+
+  Object.assign(targetRider, updates);
+  return targetRider;
 }
 
 export async function updateRiderLocation(riderId: string, currentLocation: Coordinates) {
@@ -483,6 +507,21 @@ export async function updateRiderLocation(riderId: string, currentLocation: Coor
 
   targetRider.currentLocation = currentLocation;
   return targetRider;
+}
+
+export async function getRiderSummary(riderId: string) {
+  const orders = await listOrdersByRider(riderId);
+  const deliveredOrders = orders.filter((order) => order.status === 'delivered');
+  const inFlightOrders = orders.filter(
+    (order) => order.status === 'packed' || order.status === 'out_for_delivery',
+  );
+
+  return {
+    assignedOrders: orders.length,
+    activeDeliveries: inFlightOrders.length,
+    completedDeliveries: deliveredOrders.length,
+    totalEarnings: deliveredOrders.reduce((sum, order) => sum + order.deliveryFee, 0),
+  };
 }
 
 export async function createAgentLog(

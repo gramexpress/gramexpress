@@ -15,10 +15,12 @@ import {
   createRider,
   createShop,
   assignRiderToOrder,
+  findRiderByPhone,
   findShopByPhone,
   getOrderById,
   getProductById,
   getRiderById,
+  getRiderSummary,
   getShopInsights,
   getShopById,
   listAgentLogs,
@@ -32,6 +34,7 @@ import {
   listShops,
   signInWithGoogle,
   signInWithPhonePrototype,
+  updateRider,
   updateRiderLocation,
   updateShop,
   updateOrderStatus,
@@ -107,6 +110,10 @@ const shopLoginSchema = z.object({
   phone: z.string().min(10),
 });
 
+const riderLoginSchema = z.object({
+  phone: z.string().min(10),
+});
+
 const shopUpdateSchema = z.object({
   isOpen: z.boolean().optional(),
   area: z.string().min(2).optional(),
@@ -126,6 +133,10 @@ const riderCreateSchema = z.object({
 
 const riderLocationSchema = z.object({
   currentLocation: coordinatesSchema,
+});
+
+const riderAvailabilitySchema = z.object({
+  isActive: z.boolean(),
 });
 
 const assignRiderSchema = z.object({
@@ -443,6 +454,28 @@ export function createApiRouter(onOrderEvent: (orderId: string, payload: OrderEv
     return response.json({ token, shop });
   });
 
+  router.post('/rider-auth/login', async (request, response) => {
+    const parsed = riderLoginSchema.safeParse(request.body);
+
+    if (!parsed.success) {
+      return response.status(400).json({ error: 'Invalid rider login payload.' });
+    }
+
+    const rider = await findRiderByPhone(parsed.data.phone);
+
+    if (!rider) {
+      return response.status(404).json({ error: 'Rider account not found for this phone.' });
+    }
+
+    const token = jwt.sign(
+      { sub: rider._id, role: 'rider', phone: rider.phone },
+      env.JWT_SECRET,
+      { expiresIn: '7d' },
+    );
+
+    return response.json({ token, rider });
+  });
+
   router.patch('/shops/:id/open-status', async (request, response) => {
     const parsed = z.object({ isOpen: z.boolean() }).safeParse(request.body);
 
@@ -676,17 +709,61 @@ export function createApiRouter(onOrderEvent: (orderId: string, payload: OrderEv
     return response.json({ rider });
   });
 
+  router.patch('/riders/:id/availability', async (request, response) => {
+    const parsed = riderAvailabilitySchema.safeParse(request.body);
+
+    if (!parsed.success) {
+      return response.status(400).json({ error: 'Invalid rider availability payload.' });
+    }
+
+    const rider = await updateRider(request.params.id, { isActive: parsed.data.isActive });
+
+    if (!rider) {
+      return response.status(404).json({ error: 'Rider not found.' });
+    }
+
+    return response.json({ rider });
+  });
+
   router.get('/riders/:id/orders', async (request, response) => {
-    const [rider, orders] = await Promise.all([
+    const [rider, orders, shops] = await Promise.all([
       getRiderById(request.params.id),
       listOrdersByRider(request.params.id),
+      listShops(),
     ]);
 
     if (!rider) {
       return response.status(404).json({ error: 'Rider not found.' });
     }
 
-    return response.json({ rider, orders });
+    const enrichedOrders = orders.map((order) => {
+      const shop = shops.find((candidate) => candidate._id === order.shopId) ?? null;
+
+      return {
+        ...order,
+        shop: shop
+          ? {
+              id: shop._id,
+              name: shop.name,
+              area: shop.area,
+              location: shop.location,
+            }
+          : null,
+      };
+    });
+
+    return response.json({ rider, orders: enrichedOrders });
+  });
+
+  router.get('/riders/:id/summary', async (request, response) => {
+    const rider = await getRiderById(request.params.id);
+
+    if (!rider) {
+      return response.status(404).json({ error: 'Rider not found.' });
+    }
+
+    const summary = await getRiderSummary(request.params.id);
+    return response.json({ rider, summary });
   });
 
   router.post('/agent/parse-intent', async (request, response) => {

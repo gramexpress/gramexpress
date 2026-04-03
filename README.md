@@ -5,6 +5,9 @@ Hackathon scaffold for the GramExpress customer mobile app and backend API, base
 ## Workspace
 
 - `apps/customer-app` - Expo React Native customer app
+- `apps/shop-partner-app` - Expo React Native app for kirana, medical, and bakery partners
+- `apps/rider-app` - Expo React Native app for delivery partners
+- `apps/admin-dashboard` - Vite + React operations dashboard
 - `apps/api` - Express + Socket.io + MongoDB-ready backend
 - `prd.md` - product requirements and build scope
 - `UI Elements` - visual references supplied by the team
@@ -51,9 +54,49 @@ npm run customer:tunnel
 
 Then open Expo Go and scan the QR code.
 
+## Run The Shop Partner App
+
+In another terminal:
+
+```bash
+npm run shop:start
+```
+
+Demo shop phones:
+
+- `+919900010101` - Srinivasa Kirana
+- `+919900010202` - Apollo Pharmacy
+- `+919900010303` - Mandya Bakes
+
+## Run The Rider App
+
+In another terminal:
+
+```bash
+npm run rider:start
+```
+
+Demo rider phone:
+
+- `+919900011111` - Ramesh K
+
+The rider app requests foreground location so it can sync live coordinates to the backend.
+
+## Run The Admin Dashboard
+
+In another terminal:
+
+```bash
+npm run admin:dev
+```
+
+The admin dashboard runs on `http://localhost:5173` and talks to the API at `http://localhost:3000/api` by default.
+
 ## Notes
 
 - The customer app now talks to the local backend for OTP, nearby shops, shop products, order creation, order history, tracking, intent parsing, and support chat
 - English is the default language and the user can switch to Kannada from login or profile
 - Socket.io order updates are enabled in the API and wired into the tracking screen
+- Shop partners can accept, reject, and progress orders from the dedicated partner app
+- Riders can sign in, sync live location, and move assigned orders from packed to delivered
 - The Expo app still has an existing React Native JSX TypeScript mismatch in this local setup, so `npx tsc --noEmit` for `apps/customer-app` is not currently a reliable validation step

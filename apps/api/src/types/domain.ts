@@ -1,4 +1,4 @@
-export type UserRole = 'customer' | 'shop_owner' | 'admin';
+export type UserRole = 'customer' | 'shop_owner' | 'rider' | 'admin';
 export type ShopType = 'kirana' | 'medical' | 'bakery';
 export type OrderStatus =
   | 'pending'
