@@ -26,6 +26,7 @@ import {
   listOrdersByCustomer,
   listOrdersByRider,
   listOrdersByShop,
+  listProducts,
   listProductsByShop,
   listRiders,
   listShops,
@@ -790,6 +791,52 @@ export function createApiRouter(onOrderEvent: (orderId: string, payload: OrderEv
     return response.json({ orders });
   });
 
+  router.get('/admin/analytics', async (_request, response) => {
+    const [orders, products] = await Promise.all([listOrders(), listProducts()]);
+
+    const revenueByDayMap = orders.reduce<Record<string, { date: string; revenue: number; orders: number }>>(
+      (accumulator, order) => {
+        const date = order.createdAt.slice(0, 10);
+
+        if (!accumulator[date]) {
+          accumulator[date] = { date, revenue: 0, orders: 0 };
+        }
+
+        accumulator[date].revenue += order.totalAmount;
+        accumulator[date].orders += 1;
+        return accumulator;
+      },
+      {},
+    );
+
+    const revenueByDay = Object.values(revenueByDayMap).sort((left, right) =>
+      left.date.localeCompare(right.date),
+    );
+
+    const skuPerformance = products
+      .map((product) => {
+        const unitsSold = orders.reduce((sum, order) => {
+          const matched = order.items.find((item) => item.productId === product._id);
+          return sum + (matched?.qty ?? 0);
+        }, 0);
+
+        return {
+          productId: product._id,
+          name: product.name,
+          category: product.category,
+          unitsSold,
+          revenue: unitsSold * product.price,
+        };
+      })
+      .sort((left, right) => right.unitsSold - left.unitsSold)
+      .slice(0, 10);
+
+    return response.json({
+      revenueByDay,
+      topSkus: skuPerformance,
+    });
+  });
+
   router.get('/admin/shops', async (_request, response) => {
     const shops = await listShops();
     return response.json({ shops });
@@ -840,6 +887,40 @@ export function createApiRouter(onOrderEvent: (orderId: string, payload: OrderEv
   router.get('/admin/riders', async (_request, response) => {
     const riders = await listRiders();
     return response.json({ riders });
+  });
+
+  router.get('/admin/live-map', async (_request, response) => {
+    const [orders, shops, riders] = await Promise.all([listOrders(), listShops(), listRiders()]);
+    const activeOrders = orders.filter(
+      (order) => order.status !== 'delivered' && order.status !== 'cancelled',
+    );
+
+    const mapItems = activeOrders.map((order) => {
+      const shop = shops.find((candidate) => candidate._id === order.shopId) ?? null;
+      const rider = riders.find((candidate) => candidate._id === order.riderId) ?? null;
+
+      return {
+        orderId: order._id,
+        status: order.status,
+        shop: shop
+          ? {
+              id: shop._id,
+              name: shop.name,
+              location: shop.location,
+            }
+          : null,
+        rider: rider
+          ? {
+              id: rider._id,
+              name: rider.name,
+              location: rider.currentLocation,
+            }
+          : null,
+        customerLocation: order.customerLocation,
+      };
+    });
+
+    return response.json({ orders: mapItems });
   });
 
   return router;
