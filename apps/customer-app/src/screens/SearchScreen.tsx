@@ -13,7 +13,7 @@ import type { IntentPreview } from '../types/models';
 export function SearchScreen() {
   const language = usePreferencesStore((state) => state.language);
   const copy = getCopy(language);
-  const [query, setQuery] = useState(copy.search.examples[0]);
+  const [query, setQuery] = useState<string>(copy.search.examples[0]);
   const [intent, setIntent] = useState<IntentPreview | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 

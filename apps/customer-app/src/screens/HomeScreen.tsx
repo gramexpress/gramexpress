@@ -2,9 +2,10 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useNavigation } from '@react-navigation/native';
+import * as Location from 'expo-location';
 import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Searchbar } from 'react-native-paper';
+import { Button, Searchbar } from 'react-native-paper';
 
 import { AppHeader } from '../components/AppHeader';
 import { SectionHeader } from '../components/SectionHeader';
@@ -14,15 +15,26 @@ import { getCopy } from '../i18n';
 import type { RootStackParamList } from '../navigation/types';
 import { fetchNearbyShops } from '../services/api';
 import { usePreferencesStore } from '../store/preferencesStore';
+import { useSessionStore } from '../store/sessionStore';
 import { appTheme, palette } from '../theme';
 import type { Shop } from '../types/models';
 
+function toGeocodeCoords(location: { lat: number; lng: number }) {
+  return {
+    latitude: location.lat,
+    longitude: location.lng,
+  };
+}
+
 export function HomeScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const user = useSessionStore((state) => state.user);
+  const updateUser = useSessionStore((state) => state.updateUser);
   const [searchQuery, setSearchQuery] = useState('');
   const [shops, setShops] = useState<Shop[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [locationLabel, setLocationLabel] = useState('Enable exact location');
   const language = usePreferencesStore((state) => state.language);
   const copy = getCopy(language);
 
@@ -32,7 +44,52 @@ export function HomeScreen() {
     async function loadShops() {
       try {
         setLoading(true);
-        const response = await fetchNearbyShops();
+        let currentLocation = user?.currentLocation;
+
+        if (!currentLocation) {
+          const permission = await Location.requestForegroundPermissionsAsync();
+
+          if (permission.status === 'granted') {
+            const position = await Location.getCurrentPositionAsync({
+              accuracy: Location.Accuracy.Balanced,
+            });
+            currentLocation = {
+              lat: Number(position.coords.latitude.toFixed(6)),
+              lng: Number(position.coords.longitude.toFixed(6)),
+            };
+            updateUser({ currentLocation });
+
+            const reverse = await Location.reverseGeocodeAsync(toGeocodeCoords(currentLocation));
+            const address = reverse[0];
+
+            if (mounted) {
+              setLocationLabel(
+                [address?.district, address?.city, address?.region]
+                  .filter(Boolean)
+                  .join(', ') || 'Current location detected',
+              );
+            }
+          } else if (mounted) {
+            setLocationLabel('Showing stores near our default service hub');
+          }
+        } else {
+          const reverse = await Location.reverseGeocodeAsync(toGeocodeCoords(currentLocation));
+          const address = reverse[0];
+
+          if (mounted) {
+            setLocationLabel(
+              [address?.district, address?.city, address?.region]
+                .filter(Boolean)
+                .join(', ') || 'Current location detected',
+            );
+          }
+        }
+
+        const response = await fetchNearbyShops({
+          lat: currentLocation?.lat,
+          lng: currentLocation?.lng,
+          radiusKm: 20,
+        });
 
         if (mounted) {
           setShops(response);
@@ -56,6 +113,46 @@ export function HomeScreen() {
     };
   }, []);
 
+  async function refreshLocation() {
+    try {
+      setLoading(true);
+      setErrorMessage(null);
+      const permission = await Location.requestForegroundPermissionsAsync();
+
+      if (permission.status !== 'granted') {
+        setErrorMessage('Allow location access to see nearby kirana, bakery, and medical stores.');
+        return;
+      }
+
+      const position = await Location.getCurrentPositionAsync({
+        accuracy: Location.Accuracy.High,
+      });
+      const currentLocation = {
+        lat: Number(position.coords.latitude.toFixed(6)),
+        lng: Number(position.coords.longitude.toFixed(6)),
+      };
+      updateUser({ currentLocation });
+
+      const reverse = await Location.reverseGeocodeAsync(toGeocodeCoords(currentLocation));
+      const address = reverse[0];
+      setLocationLabel(
+        [address?.district, address?.city, address?.region].filter(Boolean).join(', ') ||
+          'Current location detected',
+      );
+
+      const response = await fetchNearbyShops({
+        lat: currentLocation.lat,
+        lng: currentLocation.lng,
+        radiusKm: 20,
+      });
+      setShops(response);
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : 'Unable to refresh nearby shops.');
+    } finally {
+      setLoading(false);
+    }
+  }
+
   const filteredShops = shops.filter((shop) => {
     const query = searchQuery.trim().toLowerCase();
 
@@ -72,7 +169,7 @@ export function HomeScreen() {
 
   return (
     <View style={styles.container}>
-      <AppHeader subtitle={copy.home.location} title={copy.common.appName} />
+      <AppHeader subtitle={locationLabel} title={copy.common.appName} />
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <Searchbar
           iconColor={palette.textSecondary}
@@ -82,6 +179,18 @@ export function HomeScreen() {
           style={styles.search}
           value={searchQuery}
         />
+
+        <View style={styles.locationCard}>
+          <View style={styles.locationCopy}>
+            <Text style={styles.locationTitle}>Nearby stores around you</Text>
+            <Text style={styles.locationText}>
+              Stores are filtered using your current Google Maps compatible device location within a 20 km radius.
+            </Text>
+          </View>
+          <Button mode="contained-tonal" onPress={() => void refreshLocation()}>
+            Refresh
+          </Button>
+        </View>
 
         <LinearGradient colors={['#0E8A43', '#2D6A4F']} style={styles.heroCard}>
           <View style={styles.heroTextWrap}>
@@ -179,6 +288,32 @@ const styles = StyleSheet.create({
   searchInput: {
     fontFamily: appTheme.fonts.body,
     fontSize: 13,
+  },
+  locationCard: {
+    alignItems: 'center',
+    backgroundColor: palette.card,
+    borderColor: palette.border,
+    borderRadius: 22,
+    borderWidth: 1,
+    flexDirection: 'row',
+    gap: 16,
+    marginBottom: 18,
+    padding: 16,
+  },
+  locationCopy: {
+    flex: 1,
+  },
+  locationTitle: {
+    color: palette.text,
+    fontFamily: appTheme.fonts.bodyBold,
+    fontSize: 14,
+  },
+  locationText: {
+    color: palette.textSecondary,
+    fontFamily: appTheme.fonts.body,
+    fontSize: 12,
+    lineHeight: 18,
+    marginTop: 4,
   },
   heroCard: {
     borderRadius: 28,

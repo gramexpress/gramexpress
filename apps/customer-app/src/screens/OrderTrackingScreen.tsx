@@ -86,11 +86,12 @@ export function OrderTrackingScreen({ navigation, route }: Props) {
       return;
     }
 
+    const activeOrderId = orderId;
     let mounted = true;
 
     async function loadOrder() {
       try {
-        const detail = await fetchOrder(orderId);
+        const detail = await fetchOrder(activeOrderId);
 
         if (mounted) {
           setOrder(detail.order);
@@ -106,7 +107,7 @@ export function OrderTrackingScreen({ navigation, route }: Props) {
     }
 
     void loadOrder();
-    const disconnect = connectOrderSocket(orderId, () => {
+    const disconnect = connectOrderSocket(activeOrderId, () => {
       void loadOrder();
     });
 

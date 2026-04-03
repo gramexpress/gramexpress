@@ -1,5 +1,6 @@
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
+import * as Location from 'expo-location';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { AppHeader } from '../components/AppHeader';
@@ -13,11 +14,6 @@ import { useSessionStore } from '../store/sessionStore';
 import { appTheme, palette } from '../theme';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Cart'>;
-
-const demoCustomerLocation = {
-  lat: 12.9153,
-  lng: 76.6438,
-};
 
 export function CartScreen({ navigation }: Props) {
   const {
@@ -45,24 +41,59 @@ export function CartScreen({ navigation }: Props) {
       }
     : selectedAddress;
 
+  const groupedCartItems = Object.values(
+    cartItems.reduce<Record<string, typeof cartItems>>((accumulator, item) => {
+      const key = item.shopId;
+
+      if (!accumulator[key]) {
+        accumulator[key] = [];
+      }
+
+      accumulator[key].push(item);
+      return accumulator;
+    }, {}),
+  );
+
   async function placeOrder() {
     if (!user || cartItems.length === 0) {
       return;
     }
 
     try {
-      const order = await createCustomerOrder({
-        customerId: user.id,
-        paymentMethod,
-        customerLocation: demoCustomerLocation,
-        items: cartItems.map((item) => ({
-          productId: item.id,
-          qty: item.quantity,
-        })),
-      });
+      let customerLocation = user.currentLocation;
+
+      if (!customerLocation) {
+        const permission = await Location.requestForegroundPermissionsAsync();
+
+        if (permission.status !== 'granted') {
+          throw new Error('Allow current location to place delivery orders near you.');
+        }
+
+        const position = await Location.getCurrentPositionAsync({
+          accuracy: Location.Accuracy.High,
+        });
+        customerLocation = {
+          lat: Number(position.coords.latitude.toFixed(6)),
+          lng: Number(position.coords.longitude.toFixed(6)),
+        };
+      }
+
+      const orders = await Promise.all(
+        groupedCartItems.map((items) =>
+          createCustomerOrder({
+            customerId: user.id,
+            paymentMethod,
+            customerLocation,
+            items: items.map((item) => ({
+              productId: item.id,
+              qty: item.quantity,
+            })),
+          }),
+        ),
+      );
 
       clearCart();
-      navigation.replace('OrderTracking', { orderId: order.id });
+      navigation.replace('OrderTracking', { orderId: orders[0]?.id });
     } catch (error) {
       console.error('Failed to place order', error);
     }
@@ -156,6 +187,10 @@ export function CartScreen({ navigation }: Props) {
 
         <View style={styles.sectionCard}>
           <Text style={styles.sectionTitle}>{copy.cart.billSummary}</Text>
+          <View style={styles.billRow}>
+            <Text style={styles.billLabel}>Stores in this cart</Text>
+            <Text style={styles.billValue}>{groupedCartItems.length}</Text>
+          </View>
           <View style={styles.billRow}>
             <Text style={styles.billLabel}>{copy.cart.itemsTotal}</Text>
             <Text style={styles.billValue}>

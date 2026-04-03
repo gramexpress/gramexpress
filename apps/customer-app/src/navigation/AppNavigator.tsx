@@ -9,63 +9,135 @@ import { OrderTrackingScreen } from '../screens/OrderTrackingScreen';
 import { OrdersScreen } from '../screens/OrdersScreen';
 import { OtpLoginScreen } from '../screens/OtpLoginScreen';
 import { ProfileScreen } from '../screens/ProfileScreen';
+import { RiderAccountScreen } from '../screens/RiderAccountScreen';
+import { RiderTripsScreen } from '../screens/RiderTripsScreen';
 import { SearchScreen } from '../screens/SearchScreen';
+import { ShopAccountScreen } from '../screens/ShopAccountScreen';
+import { ShopCatalogScreen } from '../screens/ShopCatalogScreen';
 import { ShopDetailScreen } from '../screens/ShopDetailScreen';
+import { ShopOrdersScreen } from '../screens/ShopOrdersScreen';
 import { SupportChatScreen } from '../screens/SupportChatScreen';
 import { useSessionStore } from '../store/sessionStore';
 import { appTheme, navigationTheme, palette } from '../theme';
-import type { MainTabParamList, RootStackParamList } from './types';
+import type {
+  CustomerTabParamList,
+  RiderTabParamList,
+  RootStackParamList,
+  ShopTabParamList,
+} from './types';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
-const Tab = createBottomTabNavigator<MainTabParamList>();
+const CustomerTab = createBottomTabNavigator<CustomerTabParamList>();
+const ShopTab = createBottomTabNavigator<ShopTabParamList>();
+const RiderTab = createBottomTabNavigator<RiderTabParamList>();
 
-function MainTabs() {
+const sharedTabScreenOptions = {
+  headerShown: false,
+  tabBarActiveTintColor: palette.secondary,
+  tabBarInactiveTintColor: '#7F7F7F',
+  tabBarLabelStyle: {
+    fontFamily: appTheme.fonts.body,
+    fontSize: 11,
+    marginBottom: 4,
+  },
+  tabBarStyle: {
+    backgroundColor: '#FFFFFF',
+    borderTopWidth: 0,
+    elevation: 10,
+    height: 78,
+    paddingBottom: 8,
+    paddingTop: 8,
+  },
+} as const;
+
+function renderTabIcon(iconName: keyof typeof MaterialCommunityIcons.glyphMap) {
+  return ({ color, size }: { color: string; size: number }) => (
+    <MaterialCommunityIcons color={color} name={iconName} size={size} />
+  );
+}
+
+function CustomerTabs() {
   return (
-    <Tab.Navigator
-      screenOptions={({ route }) => ({
-        headerShown: false,
-        tabBarActiveTintColor: palette.secondary,
-        tabBarInactiveTintColor: '#7F7F7F',
-        tabBarLabelStyle: {
-          fontFamily: appTheme.fonts.body,
-          fontSize: 11,
-          marginBottom: 4,
-        },
-        tabBarStyle: {
-          backgroundColor: '#FFFFFF',
-          borderTopWidth: 0,
-          elevation: 10,
-          height: 78,
-          paddingBottom: 8,
-          paddingTop: 8,
-        },
-        tabBarIcon: ({ color, size }) => {
-          const iconMap: Record<keyof MainTabParamList, keyof typeof MaterialCommunityIcons.glyphMap> = {
-            Home: 'home-outline',
-            Search: 'magnify',
-            Orders: 'clipboard-list-outline',
-            Profile: 'account-outline',
-          };
+    <CustomerTab.Navigator screenOptions={sharedTabScreenOptions}>
+      <CustomerTab.Screen
+        name="Home"
+        component={HomeScreen}
+        options={{ tabBarIcon: renderTabIcon('home-outline') }}
+      />
+      <CustomerTab.Screen
+        name="Search"
+        component={SearchScreen}
+        options={{ tabBarIcon: renderTabIcon('magnify') }}
+      />
+      <CustomerTab.Screen
+        name="Orders"
+        component={OrdersScreen}
+        options={{ tabBarIcon: renderTabIcon('clipboard-list-outline') }}
+      />
+      <CustomerTab.Screen
+        name="Profile"
+        component={ProfileScreen}
+        options={{ tabBarIcon: renderTabIcon('account-outline') }}
+      />
+    </CustomerTab.Navigator>
+  );
+}
 
-          return <MaterialCommunityIcons color={color} name={iconMap[route.name]} size={size} />;
-        },
-      })}
-    >
-      <Tab.Screen name="Home" component={HomeScreen} />
-      <Tab.Screen name="Search" component={SearchScreen} />
-      <Tab.Screen name="Orders" component={OrdersScreen} />
-      <Tab.Screen name="Profile" component={ProfileScreen} />
-    </Tab.Navigator>
+function ShopTabs() {
+  return (
+    <ShopTab.Navigator screenOptions={sharedTabScreenOptions}>
+      <ShopTab.Screen
+        name="ShopOrders"
+        component={ShopOrdersScreen}
+        options={{ title: 'Orders', tabBarIcon: renderTabIcon('clipboard-list-outline') }}
+      />
+      <ShopTab.Screen
+        name="ShopCatalog"
+        component={ShopCatalogScreen}
+        options={{ title: 'Catalog', tabBarIcon: renderTabIcon('basket-outline') }}
+      />
+      <ShopTab.Screen
+        name="ShopAccount"
+        component={ShopAccountScreen}
+        options={{ title: 'Account', tabBarIcon: renderTabIcon('store-cog-outline') }}
+      />
+    </ShopTab.Navigator>
+  );
+}
+
+function RiderTabs() {
+  return (
+    <RiderTab.Navigator screenOptions={sharedTabScreenOptions}>
+      <RiderTab.Screen
+        name="RiderTrips"
+        component={RiderTripsScreen}
+        options={{ title: 'Trips', tabBarIcon: renderTabIcon('bike-fast') }}
+      />
+      <RiderTab.Screen
+        name="RiderAccount"
+        component={RiderAccountScreen}
+        options={{ title: 'Account', tabBarIcon: renderTabIcon('account-circle-outline') }}
+      />
+    </RiderTab.Navigator>
   );
 }
 
 export function AppNavigator() {
   const user = useSessionStore((state) => state.user);
+  const activeRole = useSessionStore((state) => state.activeRole);
+
+  const initialRouteName: keyof RootStackParamList = !user
+    ? 'Auth'
+    : activeRole === 'shop_owner'
+      ? 'ShopMain'
+      : activeRole === 'rider'
+        ? 'RiderMain'
+        : 'CustomerMain';
 
   return (
     <NavigationContainer theme={navigationTheme}>
       <Stack.Navigator
-        initialRouteName={user ? 'Main' : 'Auth'}
+        initialRouteName={initialRouteName}
         screenOptions={{
           animation: 'slide_from_right',
           contentStyle: {
@@ -74,10 +146,14 @@ export function AppNavigator() {
           headerShown: false,
         }}
       >
-        {user ? (
-          <Stack.Screen name="Main" component={MainTabs} />
-        ) : (
+        {!user ? (
           <Stack.Screen name="Auth" component={OtpLoginScreen} />
+        ) : activeRole === 'shop_owner' ? (
+          <Stack.Screen name="ShopMain" component={ShopTabs} />
+        ) : activeRole === 'rider' ? (
+          <Stack.Screen name="RiderMain" component={RiderTabs} />
+        ) : (
+          <Stack.Screen name="CustomerMain" component={CustomerTabs} />
         )}
         <Stack.Screen name="ShopDetail" component={ShopDetailScreen} />
         <Stack.Screen name="Cart" component={CartScreen} />
