@@ -17,12 +17,16 @@ import {
   assignRiderToOrder,
   findRiderByPhone,
   findShopByPhone,
+  findUserByEmail,
+  findUserByFirebaseUid,
+  findUserByPhone,
   getOrderById,
   getProductById,
   getRiderById,
   getRiderSummary,
   getShopInsights,
   getShopById,
+  getUserById,
   listAgentLogs,
   listOrders,
   listOrdersByCustomer,
@@ -30,10 +34,12 @@ import {
   listOrdersByShop,
   listProducts,
   listProductsByShop,
+  registerDeviceToken,
   listRiders,
   listShops,
   signInWithGoogle,
   signInWithPhonePrototype,
+  upsertUser,
   updateRider,
   updateRiderLocation,
   updateShop,
@@ -41,7 +47,17 @@ import {
   verifyEmailOtp,
   verifyOtp,
 } from '../services/dataStore.js';
+import {
+  isFirebaseConfigured,
+  sendPushNotification,
+  verifyFirebaseIdToken,
+} from '../services/firebaseAdmin.js';
 import { estimateRoute, geocodeAddress } from '../services/mapsService.js';
+import {
+  createPaymentOrder,
+  isRazorpayConfigured,
+  verifyPaymentSignature,
+} from '../services/paymentService.js';
 import { estimateEtaMinutes, haversineDistanceKm } from '../utils/distance.js';
 import type { Coordinates, OrderStatus, PaymentMethod } from '../types/domain.js';
 
@@ -92,6 +108,17 @@ const verifyEmailOtpSchema = z.object({
 const googleSignInSchema = z.object({
   email: z.string().email(),
   preferredLanguage: z.enum(['en', 'kn']).default('en'),
+});
+
+const firebaseAuthSchema = z.object({
+  idToken: z.string().min(20),
+  preferredLanguage: z.enum(['en', 'kn']).default('en'),
+});
+
+const deviceRegistrationSchema = z.object({
+  role: z.enum(['customer', 'shop_owner', 'rider']),
+  entityId: z.string().min(1),
+  deviceToken: z.string().min(20),
 });
 
 const shopRegistrationSchema = z.object({
@@ -166,6 +193,64 @@ function buildAuthResponse(user: {
   return { token, user };
 }
 
+async function notifyOrderRecipients(params: {
+  orderId: string;
+  customerId: string;
+  shopId: string;
+  riderId: string | null;
+  status: string;
+  event: 'created' | 'status_changed' | 'rider_assigned';
+}) {
+  const [customer, shop, rider] = await Promise.all([
+    getUserById(params.customerId),
+    getShopById(params.shopId),
+    params.riderId ? getRiderById(params.riderId) : Promise.resolve(null),
+  ]);
+
+  const customerBody =
+    params.event === 'created'
+      ? `Your order ${params.orderId} is confirmed and getting prepared.`
+      : `Your order ${params.orderId} is now ${params.status.replace(/_/g, ' ')}.`;
+  const shopBody =
+    params.event === 'created'
+      ? `New order ${params.orderId} is ready for review in the shop app.`
+      : `Order ${params.orderId} moved to ${params.status.replace(/_/g, ' ')}.`;
+  const riderBody =
+    params.event === 'rider_assigned'
+      ? `A new delivery ${params.orderId} has been assigned to you.`
+      : `Order ${params.orderId} is ${params.status.replace(/_/g, ' ')}.`;
+
+  await Promise.all([
+    sendPushNotification(customer?.deviceTokens, {
+      title: 'GramExpress Order Update',
+      body: customerBody,
+      data: {
+        orderId: params.orderId,
+        status: params.status,
+        audience: 'customer',
+      },
+    }),
+    sendPushNotification(shop?.deviceTokens, {
+      title: 'GramExpress Shop Update',
+      body: shopBody,
+      data: {
+        orderId: params.orderId,
+        status: params.status,
+        audience: 'shop_owner',
+      },
+    }),
+    sendPushNotification(rider?.deviceTokens, {
+      title: 'GramExpress Rider Update',
+      body: riderBody,
+      data: {
+        orderId: params.orderId,
+        status: params.status,
+        audience: 'rider',
+      },
+    }),
+  ]);
+}
+
 const createOrderSchema = z.object({
   customerId: z.string().min(1),
   paymentMethod: z.enum(['upi', 'cod']),
@@ -202,6 +287,11 @@ export function createApiRouter(onOrderEvent: (orderId: string, payload: OrderEv
       ok: true,
       mode: isDatabaseConnected() ? 'mongodb' : 'demo',
       databaseConnected: isDatabaseConnected(),
+      integrations: {
+        firebase: isFirebaseConfigured(),
+        razorpay: isRazorpayConfigured(),
+        googleMaps: Boolean(env.GOOGLE_MAPS_API_KEY),
+      },
       timestamp: new Date().toISOString(),
     });
   });
@@ -310,6 +400,92 @@ export function createApiRouter(onOrderEvent: (orderId: string, payload: OrderEv
     return response.json({
       ...buildAuthResponse(user),
       message: 'Google sign-in completed in prototype mode.',
+    });
+  });
+
+  router.post('/auth/firebase', async (request, response) => {
+    const parsed = firebaseAuthSchema.safeParse(request.body);
+
+    if (!parsed.success) {
+      return response.status(400).json({ error: 'Invalid Firebase auth payload.' });
+    }
+
+    if (!isFirebaseConfigured()) {
+      return response.status(503).json({ error: 'Firebase Admin is not configured on the API.' });
+    }
+
+    try {
+      const decodedToken = await verifyFirebaseIdToken(parsed.data.idToken);
+      const phone =
+        decodedToken.phone_number ??
+        `+91${decodedToken.uid.replace(/[^\d]/g, '').padEnd(10, '0').slice(0, 10)}`;
+      const email =
+        typeof decodedToken.email === 'string' && decodedToken.email.length
+          ? decodedToken.email.toLowerCase()
+          : undefined;
+
+      const existingUser =
+        (await findUserByFirebaseUid(decodedToken.uid)) ??
+        (phone ? await findUserByPhone(phone) : null) ??
+        (email ? await findUserByEmail(email) : null);
+
+      const user = await upsertUser({
+        _id: existingUser?._id ?? `user-firebase-${decodedToken.uid}`,
+        name:
+          typeof decodedToken.name === 'string' && decodedToken.name.length
+            ? decodedToken.name
+            : email?.split('@')[0] ?? 'GramExpress Customer',
+        phone,
+        email,
+        role: 'customer',
+        preferredLanguage: parsed.data.preferredLanguage,
+        authProvider: 'firebase',
+        firebaseUid: decodedToken.uid,
+        deviceTokens: existingUser?.deviceTokens ?? [],
+        addresses: existingUser?.addresses ?? [
+          {
+            label: 'Primary',
+            line1: 'Address pending from Firebase profile',
+            line2: '',
+            district: 'Mandya, Karnataka',
+            pincode: '571401',
+          },
+        ],
+      });
+
+      return response.json({
+        ...buildAuthResponse(user),
+        provider: 'firebase',
+        message: 'Firebase identity verified successfully.',
+      });
+    } catch (error) {
+      return response.status(401).json({
+        error: error instanceof Error ? error.message : 'Firebase token verification failed.',
+      });
+    }
+  });
+
+  router.post('/devices/register', async (request, response) => {
+    const parsed = deviceRegistrationSchema.safeParse(request.body);
+
+    if (!parsed.success) {
+      return response.status(400).json({ error: 'Invalid device registration payload.' });
+    }
+
+    const entity = await registerDeviceToken(
+      parsed.data.role,
+      parsed.data.entityId,
+      parsed.data.deviceToken,
+    );
+
+    if (!entity) {
+      return response.status(404).json({ error: 'Target entity not found for device token.' });
+    }
+
+    return response.json({
+      success: true,
+      role: parsed.data.role,
+      entityId: parsed.data.entityId,
     });
   });
 
@@ -590,6 +766,15 @@ export function createApiRouter(onOrderEvent: (orderId: string, payload: OrderEv
       status: order.status,
     });
 
+    await notifyOrderRecipients({
+      orderId: order._id,
+      customerId: order.customerId,
+      shopId: order.shopId,
+      riderId: order.riderId,
+      status: order.status,
+      event: 'created',
+    });
+
     return response.status(201).json({ order, route });
   });
 
@@ -637,6 +822,15 @@ export function createApiRouter(onOrderEvent: (orderId: string, payload: OrderEv
       status: order.status,
     });
 
+    await notifyOrderRecipients({
+      orderId: order._id,
+      customerId: order.customerId,
+      shopId: order.shopId,
+      riderId: order.riderId,
+      status: order.status,
+      event: 'status_changed',
+    });
+
     return response.json({ order });
   });
 
@@ -665,6 +859,15 @@ export function createApiRouter(onOrderEvent: (orderId: string, payload: OrderEv
       type: 'order_rider_assigned',
       orderId: order._id,
       status: order.status,
+    });
+
+    await notifyOrderRecipients({
+      orderId: order._id,
+      customerId: order.customerId,
+      shopId: order.shopId,
+      riderId: order.riderId,
+      status: order.status,
+      event: 'rider_assigned',
     });
 
     return response.json({ order });
@@ -812,15 +1015,16 @@ export function createApiRouter(onOrderEvent: (orderId: string, payload: OrderEv
       .object({
         amount: z.number().positive(),
         currency: z.string().default('INR'),
+        receipt: z.string().optional(),
+        notes: z.record(z.string(), z.string()).optional(),
       })
       .parse(request.body);
 
+    const paymentOrder = await createPaymentOrder(body);
+
     return response.json({
-      success: true,
-      provider: 'razorpay-demo',
-      orderId: `razorpay_${randomUUID()}`,
-      amount: body.amount,
-      currency: body.currency,
+      ...paymentOrder,
+      configured: isRazorpayConfigured(),
     });
   });
 
@@ -833,6 +1037,21 @@ export function createApiRouter(onOrderEvent: (orderId: string, payload: OrderEv
       })
       .parse(request.body);
 
+    const verified = verifyPaymentSignature(body);
+
+    if (!verified) {
+      await createAgentLog({
+        agent: 'support-agent',
+        action: 'payment_verification_failed',
+        confidence: 0.95,
+        escalated: true,
+        input: body,
+        output: { verified: false },
+      });
+
+      return response.status(400).json({ verified: false, error: 'Invalid payment signature.' });
+    }
+
     await createAgentLog({
       agent: 'support-agent',
       action: 'payment_verified',
@@ -842,7 +1061,10 @@ export function createApiRouter(onOrderEvent: (orderId: string, payload: OrderEv
       output: { verified: true },
     });
 
-    return response.json({ verified: true });
+    return response.json({
+      verified: true,
+      configured: isRazorpayConfigured(),
+    });
   });
 
   router.get('/admin/overview', async (_request, response) => {

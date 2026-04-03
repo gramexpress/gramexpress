@@ -18,6 +18,7 @@ const shopSchema = new Schema(
     accentColor: String,
     description: String,
     offer: String,
+    deviceTokens: { type: [String], default: [] },
   },
   { versionKey: false },
 );

@@ -220,6 +220,22 @@ export async function findUserByEmail(email: string) {
   return memory.users.find((user) => user.email?.toLowerCase() === email.toLowerCase()) ?? null;
 }
 
+export async function findUserByFirebaseUid(firebaseUid: string) {
+  if (isDatabaseConnected()) {
+    return (await UserModel.findOne({ firebaseUid }).lean()) as UserRecord | null;
+  }
+
+  return memory.users.find((user) => user.firebaseUid === firebaseUid) ?? null;
+}
+
+export async function getUserById(userId: string) {
+  if (isDatabaseConnected()) {
+    return (await UserModel.findById(userId).lean()) as UserRecord | null;
+  }
+
+  return memory.users.find((user) => user._id === userId) ?? null;
+}
+
 export async function upsertUser(user: UserRecord) {
   if (isDatabaseConnected()) {
     await UserModel.updateOne({ _id: user._id }, user, { upsert: true });
@@ -507,6 +523,58 @@ export async function updateRiderLocation(riderId: string, currentLocation: Coor
 
   targetRider.currentLocation = currentLocation;
   return targetRider;
+}
+
+export async function registerDeviceToken(
+  role: 'customer' | 'shop_owner' | 'rider',
+  entityId: string,
+  deviceToken: string,
+) {
+  if (isDatabaseConnected()) {
+    if (role === 'customer') {
+      await UserModel.updateOne({ _id: entityId }, { $addToSet: { deviceTokens: deviceToken } });
+      return (await UserModel.findById(entityId).lean()) as UserRecord | null;
+    }
+
+    if (role === 'shop_owner') {
+      await ShopModel.updateOne({ _id: entityId }, { $addToSet: { deviceTokens: deviceToken } });
+      return (await ShopModel.findById(entityId).lean()) as ShopRecord | null;
+    }
+
+    await RiderModel.updateOne({ _id: entityId }, { $addToSet: { deviceTokens: deviceToken } });
+    return (await RiderModel.findById(entityId).lean()) as RiderRecord | null;
+  }
+
+  if (role === 'customer') {
+    const user = memory.users.find((candidate) => candidate._id === entityId) ?? null;
+
+    if (!user) {
+      return null;
+    }
+
+    user.deviceTokens = Array.from(new Set([...(user.deviceTokens ?? []), deviceToken]));
+    return user;
+  }
+
+  if (role === 'shop_owner') {
+    const shop = memory.shops.find((candidate) => candidate._id === entityId) ?? null;
+
+    if (!shop) {
+      return null;
+    }
+
+    shop.deviceTokens = Array.from(new Set([...(shop.deviceTokens ?? []), deviceToken]));
+    return shop;
+  }
+
+  const rider = memory.riders.find((candidate) => candidate._id === entityId) ?? null;
+
+  if (!rider) {
+    return null;
+  }
+
+  rider.deviceTokens = Array.from(new Set([...(rider.deviceTokens ?? []), deviceToken]));
+  return rider;
 }
 
 export async function getRiderSummary(riderId: string) {

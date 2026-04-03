@@ -20,6 +20,8 @@ const userSchema = new Schema(
     role: { type: String, required: true },
     preferredLanguage: { type: String, default: 'en' },
     authProvider: { type: String, default: 'phone' },
+    firebaseUid: { type: String, default: null, sparse: true },
+    deviceTokens: { type: [String], default: [] },
     addresses: { type: [addressSchema], default: [] },
   },
   { versionKey: false },

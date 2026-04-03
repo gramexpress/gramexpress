@@ -9,6 +9,12 @@ const envSchema = z.object({
   JWT_SECRET: z.string().default('gramexpress-dev-secret'),
   MONGODB_URI: z.string().optional(),
   GOOGLE_MAPS_API_KEY: z.string().optional(),
+  FIREBASE_PROJECT_ID: z.string().optional(),
+  FIREBASE_CLIENT_EMAIL: z.string().optional(),
+  FIREBASE_PRIVATE_KEY: z.string().optional(),
+  RAZORPAY_KEY_ID: z.string().optional(),
+  RAZORPAY_KEY_SECRET: z.string().optional(),
+  RAZORPAY_WEBHOOK_SECRET: z.string().optional(),
   SEED_DEMO_DATA: z
     .string()
     .optional()

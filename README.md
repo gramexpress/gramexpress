@@ -29,6 +29,7 @@ The backend starts on `http://localhost:3000`.
 - Health check: `http://localhost:3000/api/health`
 - Without `apps/api/.env`, it runs in demo mode using seeded data
 - To use MongoDB Atlas, copy `apps/api/.env.example` to `apps/api/.env` and set `MONGODB_URI`
+- The health response now also shows whether Firebase, Razorpay, and Google Maps are configured
 
 ## Run The Customer App
 
@@ -92,6 +93,21 @@ npm run admin:dev
 
 The admin dashboard runs on `http://localhost:5173` and talks to the API at `http://localhost:3000/api` by default.
 
+## External Integrations
+
+Copy `apps/api/.env.example` to `apps/api/.env` and fill the providers you want to enable:
+
+- `GOOGLE_MAPS_API_KEY` for real geocoding and ETA estimates
+- `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY` for Firebase Admin token verification and FCM delivery
+- `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` for live Razorpay order creation and signature verification
+
+When Firebase Admin is configured, the API exposes:
+
+- `POST /api/auth/firebase` to verify a Firebase ID token and create or update the customer session
+- `POST /api/devices/register` to attach a customer, shop, or rider device token for push notifications
+
+When Razorpay is configured, `POST /api/payments/create` returns a real Razorpay order instead of the demo fallback, and `POST /api/payments/verify` checks the payment signature with your secret.
+
 ## Notes
 
 - The customer app now talks to the local backend for OTP, nearby shops, shop products, order creation, order history, tracking, intent parsing, and support chat
@@ -99,4 +115,6 @@ The admin dashboard runs on `http://localhost:5173` and talks to the API at `htt
 - Socket.io order updates are enabled in the API and wired into the tracking screen
 - Shop partners can accept, reject, and progress orders from the dedicated partner app
 - Riders can sign in, sync live location, and move assigned orders from packed to delivered
+- Push notifications and Firebase-backed customer auth are now provider-ready in the backend, but they still need your real Firebase project credentials to be live
+- Razorpay is now provider-ready in the backend, but customer-side checkout still needs your chosen frontend payment flow
 - The Expo app still has an existing React Native JSX TypeScript mismatch in this local setup, so `npx tsc --noEmit` for `apps/customer-app` is not currently a reliable validation step

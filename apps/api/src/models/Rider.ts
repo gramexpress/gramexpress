@@ -10,6 +10,7 @@ const riderSchema = new Schema(
       lat: Number,
       lng: Number,
     },
+    deviceTokens: { type: [String], default: [] },
   },
   { versionKey: false },
 );

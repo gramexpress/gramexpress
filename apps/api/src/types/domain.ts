@@ -35,7 +35,9 @@ export type UserRecord = {
   email?: string;
   role: UserRole;
   preferredLanguage: 'en' | 'kn';
-  authProvider?: 'phone' | 'email' | 'google';
+  authProvider?: 'phone' | 'email' | 'google' | 'firebase';
+  firebaseUid?: string;
+  deviceTokens?: string[];
   addresses: Address[];
 };
 
@@ -53,6 +55,7 @@ export type ShopRecord = {
   accentColor: string;
   description: string;
   offer: string;
+  deviceTokens?: string[];
 };
 
 export type ProductRecord = {
@@ -74,6 +77,7 @@ export type RiderRecord = {
   phone: string;
   isActive: boolean;
   currentLocation: Coordinates;
+  deviceTokens?: string[];
 };
 
 export type OrderItemRecord = {
