@@ -1,0 +1,532 @@
+import { randomUUID } from 'node:crypto';
+
+import { Router } from 'express';
+import jwt from 'jsonwebtoken';
+import { z } from 'zod';
+
+import { isDatabaseConnected } from '../config/db.js';
+import { env } from '../config/env.js';
+import { generateSupportReply, parseIntent, routeShop } from '../services/agentService.js';
+import {
+  createAgentLog,
+  createEmailOtp,
+  createOrder,
+  createOtp,
+  getOrderById,
+  getProductById,
+  getShopById,
+  listAgentLogs,
+  listOrders,
+  listOrdersByCustomer,
+  listProductsByShop,
+  listRiders,
+  listShops,
+  signInWithGoogle,
+  signInWithPhonePrototype,
+  updateOrderStatus,
+  verifyEmailOtp,
+  verifyOtp,
+} from '../services/dataStore.js';
+import { estimateEtaMinutes, haversineDistanceKm } from '../utils/distance.js';
+import type { Coordinates, OrderStatus, PaymentMethod } from '../types/domain.js';
+
+type OrderEventPayload = {
+  type: string;
+  status?: string;
+  orderId: string;
+};
+
+const defaultLocation: Coordinates = { lat: 12.9153, lng: 76.6438 };
+
+const nearbyShopQuerySchema = z.object({
+  lat: z.coerce.number().optional(),
+  lng: z.coerce.number().optional(),
+  radius_km: z.coerce.number().default(3),
+});
+
+const sendOtpSchema = z.object({
+  phone: z.string().min(10),
+});
+
+const verifyOtpSchema = z.object({
+  verificationId: z.string().min(1),
+  phone: z.string().min(10),
+  otp: z.string().length(6),
+});
+
+const directPhoneSchema = z.object({
+  phone: z.string().min(10),
+  preferredLanguage: z.enum(['en', 'kn']).default('en'),
+});
+
+const sendEmailOtpSchema = z.object({
+  email: z.string().email(),
+});
+
+const verifyEmailOtpSchema = z.object({
+  verificationId: z.string().min(1),
+  email: z.string().email(),
+  otp: z.string().length(6),
+  preferredLanguage: z.enum(['en', 'kn']).default('en'),
+});
+
+const googleSignInSchema = z.object({
+  email: z.string().email(),
+  preferredLanguage: z.enum(['en', 'kn']).default('en'),
+});
+
+function buildAuthResponse(user: {
+  _id: string;
+  phone: string;
+  role: string;
+}) {
+  const token = jwt.sign(
+    { sub: user._id, phone: user.phone, role: user.role },
+    env.JWT_SECRET,
+    { expiresIn: '7d' },
+  );
+
+  return { token, user };
+}
+
+const createOrderSchema = z.object({
+  customerId: z.string().min(1),
+  paymentMethod: z.enum(['upi', 'cod']),
+  customerLocation: z.object({
+    lat: z.number(),
+    lng: z.number(),
+  }),
+  items: z
+    .array(
+      z.object({
+        productId: z.string().min(1),
+        qty: z.number().int().min(1),
+      }),
+    )
+    .min(1),
+});
+
+const updateStatusSchema = z.object({
+  status: z.enum([
+    'pending',
+    'confirmed',
+    'packed',
+    'out_for_delivery',
+    'delivered',
+    'cancelled',
+  ]),
+});
+
+export function createApiRouter(onOrderEvent: (orderId: string, payload: OrderEventPayload) => void) {
+  const router = Router();
+
+  router.get('/health', (_request, response) => {
+    response.json({
+      ok: true,
+      mode: isDatabaseConnected() ? 'mongodb' : 'demo',
+      databaseConnected: isDatabaseConnected(),
+      timestamp: new Date().toISOString(),
+    });
+  });
+
+  router.post('/auth/send-otp', async (request, response) => {
+    const parsed = sendOtpSchema.safeParse(request.body);
+
+    if (!parsed.success) {
+      return response.status(400).json({ error: 'Invalid phone number.' });
+    }
+
+    const payload = createOtp(parsed.data.phone);
+
+    return response.json({
+      success: true,
+      verificationId: payload.verificationId,
+      demoOtp: payload.otp,
+      message: 'OTP sent successfully.',
+    });
+  });
+
+  router.post('/auth/verify-otp', async (request, response) => {
+    const parsed = verifyOtpSchema.safeParse(request.body);
+
+    if (!parsed.success) {
+      return response.status(400).json({ error: 'Invalid OTP verification payload.' });
+    }
+
+    const user = await verifyOtp(parsed.data.verificationId, parsed.data.phone, parsed.data.otp);
+
+    if (!user) {
+      return response.status(401).json({ error: 'OTP verification failed.' });
+    }
+
+    return response.json(buildAuthResponse(user));
+  });
+
+  router.post('/auth/phone/direct', async (request, response) => {
+    const parsed = directPhoneSchema.safeParse(request.body);
+
+    if (!parsed.success) {
+      return response.status(400).json({ error: 'Invalid phone sign-in payload.' });
+    }
+
+    const user = await signInWithPhonePrototype(
+      parsed.data.phone,
+      parsed.data.preferredLanguage,
+    );
+
+    return response.json({
+      ...buildAuthResponse(user),
+      message: 'Phone sign-in completed in prototype mode without sending OTP.',
+    });
+  });
+
+  router.post('/auth/email/send-otp', async (request, response) => {
+    const parsed = sendEmailOtpSchema.safeParse(request.body);
+
+    if (!parsed.success) {
+      return response.status(400).json({ error: 'Invalid email address.' });
+    }
+
+    const payload = createEmailOtp(parsed.data.email);
+
+    return response.json({
+      success: true,
+      verificationId: payload.verificationId,
+      demoOtp: payload.otp,
+      message: 'Email OTP created successfully in prototype mode.',
+    });
+  });
+
+  router.post('/auth/email/verify-otp', async (request, response) => {
+    const parsed = verifyEmailOtpSchema.safeParse(request.body);
+
+    if (!parsed.success) {
+      return response.status(400).json({ error: 'Invalid email OTP verification payload.' });
+    }
+
+    const user = await verifyEmailOtp(
+      parsed.data.verificationId,
+      parsed.data.email,
+      parsed.data.otp,
+      parsed.data.preferredLanguage,
+    );
+
+    if (!user) {
+      return response.status(401).json({ error: 'Email OTP verification failed.' });
+    }
+
+    return response.json(buildAuthResponse(user));
+  });
+
+  router.post('/auth/google', async (request, response) => {
+    const parsed = googleSignInSchema.safeParse(request.body);
+
+    if (!parsed.success) {
+      return response.status(400).json({ error: 'Invalid Google sign-in payload.' });
+    }
+
+    const user = await signInWithGoogle(
+      parsed.data.email,
+      parsed.data.preferredLanguage,
+    );
+
+    return response.json({
+      ...buildAuthResponse(user),
+      message: 'Google sign-in completed in prototype mode.',
+    });
+  });
+
+  router.get('/shops/nearby', async (request, response) => {
+    const parsed = nearbyShopQuerySchema.safeParse(request.query);
+
+    if (!parsed.success) {
+      return response.status(400).json({ error: 'Invalid location query.' });
+    }
+
+    const customerLocation = {
+      lat: parsed.data.lat ?? defaultLocation.lat,
+      lng: parsed.data.lng ?? defaultLocation.lng,
+    };
+    const shops = await listShops();
+
+    const nearbyShops = shops
+      .map((shop) => {
+        const distanceKm = haversineDistanceKm(customerLocation, shop.location);
+        return {
+          id: shop._id,
+          name: shop.name,
+          type: shop.type,
+          area: shop.area,
+          rating: shop.rating,
+          accentColor: shop.accentColor,
+          description: shop.description,
+          offer: shop.offer,
+          distanceKm: Number(distanceKm.toFixed(2)),
+          etaMinutes: estimateEtaMinutes(distanceKm),
+        };
+      })
+      .filter((shop) => shop.distanceKm <= parsed.data.radius_km)
+      .sort((left, right) => left.distanceKm - right.distanceKm);
+
+    return response.json({ shops: nearbyShops });
+  });
+
+  router.get('/shops/:id/products', async (request, response) => {
+    const [shop, products] = await Promise.all([
+      getShopById(request.params.id),
+      listProductsByShop(request.params.id),
+    ]);
+
+    if (!shop) {
+      return response.status(404).json({ error: 'Shop not found.' });
+    }
+
+    return response.json({
+      shop: {
+        id: shop._id,
+        name: shop.name,
+        type: shop.type,
+        area: shop.area,
+        rating: shop.rating,
+        accentColor: shop.accentColor,
+        description: shop.description,
+        offer: shop.offer,
+      },
+      products: products.map((product) => ({
+        id: product._id,
+        shopId: product.shopId,
+        name: product.name,
+        subtitle: product.subtitle,
+        category: product.category,
+        unit: product.unit,
+        price: product.price,
+        stock: product.stock,
+        color: product.color,
+        tag: product.tag,
+      })),
+    });
+  });
+
+  router.post('/orders', async (request, response) => {
+    const parsed = createOrderSchema.safeParse(request.body);
+
+    if (!parsed.success) {
+      return response.status(400).json({ error: 'Invalid order payload.' });
+    }
+
+    const items = await Promise.all(
+      parsed.data.items.map(async (item) => {
+        const product = await getProductById(item.productId);
+
+        if (!product) {
+          throw new Error(`Product not found: ${item.productId}`);
+        }
+
+        return {
+          product,
+          qty: item.qty,
+        };
+      }),
+    );
+
+    const route = await routeShop({
+      customerLocation: parsed.data.customerLocation,
+      items: items.map((item) => ({ productId: item.product._id, qty: item.qty })),
+    });
+
+    if (!route.selectedShopId) {
+      return response.status(409).json({
+        error: 'No suitable shop found.',
+        route,
+      });
+    }
+
+    const riders = await listRiders();
+    const rider = riders.find((candidate) => candidate.isActive) ?? null;
+    const deliveryFee = 20;
+    const subtotal = items.reduce((sum, item) => sum + item.product.price * item.qty, 0);
+    const totalAmount = subtotal + deliveryFee;
+    const orderId = `order-${randomUUID()}`;
+    const paymentMethod = parsed.data.paymentMethod as PaymentMethod;
+
+    const order = await createOrder({
+      _id: orderId,
+      customerId: parsed.data.customerId,
+      shopId: route.selectedShopId,
+      riderId: rider?._id ?? null,
+      items: items.map((item) => ({
+        productId: item.product._id,
+        name: item.product.name,
+        qty: item.qty,
+        price: item.product.price,
+      })),
+      status: 'confirmed',
+      paymentMethod,
+      paymentStatus: paymentMethod === 'upi' ? 'paid' : 'pending',
+      totalAmount,
+      deliveryFee,
+      customerLocation: parsed.data.customerLocation,
+      agentRoutingLog: {
+        candidatesConsidered: route.candidatesConsidered,
+        selectedShopReason: route.selectedShopReason,
+        confidence: route.confidence,
+      },
+      createdAt: new Date().toISOString(),
+      deliveredAt: null,
+    });
+
+    onOrderEvent(order._id, {
+      type: 'order_created',
+      orderId: order._id,
+      status: order.status,
+    });
+
+    return response.status(201).json({ order, route });
+  });
+
+  router.get('/orders', async (request, response) => {
+    const customerId =
+      typeof request.query.customerId === 'string' ? request.query.customerId : undefined;
+    const orders = customerId ? await listOrdersByCustomer(customerId) : await listOrders();
+
+    return response.json({ orders });
+  });
+
+  router.get('/orders/:id', async (request, response) => {
+    const order = await getOrderById(request.params.id);
+
+    if (!order) {
+      return response.status(404).json({ error: 'Order not found.' });
+    }
+
+    const [shop, riders] = await Promise.all([getShopById(order.shopId), listRiders()]);
+    const rider = riders.find((candidate) => candidate._id === order.riderId) ?? null;
+
+    return response.json({
+      order,
+      shop,
+      rider,
+    });
+  });
+
+  router.patch('/orders/:id/status', async (request, response) => {
+    const parsed = updateStatusSchema.safeParse(request.body);
+
+    if (!parsed.success) {
+      return response.status(400).json({ error: 'Invalid order status.' });
+    }
+
+    const order = await updateOrderStatus(request.params.id, parsed.data.status as OrderStatus);
+
+    if (!order) {
+      return response.status(404).json({ error: 'Order not found.' });
+    }
+
+    onOrderEvent(order._id, {
+      type: 'order_status_changed',
+      orderId: order._id,
+      status: order.status,
+    });
+
+    return response.json({ order });
+  });
+
+  router.post('/agent/parse-intent', async (request, response) => {
+    const text = z.string().min(1).parse(request.body?.text ?? '');
+    const result = await parseIntent(text);
+    return response.json(result);
+  });
+
+  router.post('/agent/route-shop', async (request, response) => {
+    const body = z
+      .object({
+        customerLocation: z.object({ lat: z.number(), lng: z.number() }),
+        items: z.array(
+          z.object({
+            productId: z.string().optional(),
+            name: z.string().optional(),
+            qty: z.number().int().min(1),
+          }),
+        ),
+      })
+      .parse(request.body);
+
+    const result = await routeShop(body);
+    return response.json(result);
+  });
+
+  router.post('/agent/support', async (request, response) => {
+    const body = z
+      .object({
+        message: z.string().min(1),
+        context: z
+          .object({
+            orderId: z.string().optional(),
+            status: z.string().optional(),
+          })
+          .optional(),
+      })
+      .parse(request.body);
+
+    const result = await generateSupportReply(body.message, body.context);
+    return response.json(result);
+  });
+
+  router.post('/payments/create', async (request, response) => {
+    const body = z
+      .object({
+        amount: z.number().positive(),
+        currency: z.string().default('INR'),
+      })
+      .parse(request.body);
+
+    return response.json({
+      success: true,
+      provider: 'razorpay-demo',
+      orderId: `razorpay_${randomUUID()}`,
+      amount: body.amount,
+      currency: body.currency,
+    });
+  });
+
+  router.post('/payments/verify', async (request, response) => {
+    const body = z
+      .object({
+        orderId: z.string().min(1),
+        paymentId: z.string().min(1),
+        signature: z.string().min(1),
+      })
+      .parse(request.body);
+
+    await createAgentLog({
+      agent: 'support-agent',
+      action: 'payment_verified',
+      confidence: 0.9,
+      escalated: false,
+      input: body,
+      output: { verified: true },
+    });
+
+    return response.json({ verified: true });
+  });
+
+  router.get('/admin/overview', async (_request, response) => {
+    const [orders, shops, riders] = await Promise.all([listOrders(), listShops(), listRiders()]);
+
+    return response.json({
+      totalOrders: orders.length,
+      activeOrders: orders.filter((order) => order.status !== 'delivered' && order.status !== 'cancelled')
+        .length,
+      activeShops: shops.filter((shop) => shop.isOpen).length,
+      activeRiders: riders.filter((rider) => rider.isActive).length,
+      gmv: orders.reduce((sum, order) => sum + order.totalAmount, 0),
+    });
+  });
+
+  router.get('/admin/agent-logs', async (_request, response) => {
+    const logs = await listAgentLogs();
+    return response.json({ logs });
+  });
+
+  return router;
+}

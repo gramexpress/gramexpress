@@ -1,0 +1,25 @@
+import { Schema, model } from 'mongoose';
+
+const shopSchema = new Schema(
+  {
+    _id: { type: String, required: true },
+    name: { type: String, required: true },
+    ownerName: { type: String, required: true },
+    phone: { type: String, required: true },
+    type: { type: String, required: true },
+    area: { type: String, required: true },
+    location: {
+      lat: Number,
+      lng: Number,
+    },
+    isOpen: { type: Boolean, default: true },
+    rating: Number,
+    onboardedVia: String,
+    accentColor: String,
+    description: String,
+    offer: String,
+  },
+  { versionKey: false },
+);
+
+export const ShopModel = model('Shop', shopSchema);

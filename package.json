@@ -1,0 +1,16 @@
+{
+  "name": "gramexpress",
+  "private": true,
+  "workspaces": [
+    "apps/*"
+  ],
+  "scripts": {
+    "api:dev": "npm --workspace apps/api run dev",
+    "api:start": "npm --workspace apps/api run start",
+    "customer:start": "npm --workspace apps/customer-app run start",
+    "customer:android": "npm --workspace apps/customer-app run android",
+    "customer:tunnel": "npm --workspace apps/customer-app run tunnel",
+    "customer:web": "npm --workspace apps/customer-app run web",
+    "dev": "npm run api:dev"
+  }
+}
