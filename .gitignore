@@ -5,6 +5,7 @@ apps/*/.expo/
 apps/*/dist/
 apps/*/.env
 .env
+.repo-backups/
 
 .DS_Store
 Thumbs.db
